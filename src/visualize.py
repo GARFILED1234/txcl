@@ -10,7 +10,7 @@ plt.rcParams["axes.unicode_minus"] = False
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from metrics import evaluate_folder
 from common import resolve_data_root, check_data_pairing
-from experiment_utils import load_and_validate_manifest
+from experiment_utils import load_and_validate_manifest, hash_pairs
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
 
@@ -108,7 +108,7 @@ def create_training_curve(history_path, output_path):
     print("训练曲线: {}".format(output_path))
 
 
-def create_ablation_chart(results_path, output_path, expected_data_root=None, expected_seed=None, expected_test_files=None):
+def create_ablation_chart(results_path, output_path, expected_data_root=None, expected_seed=None, expected_test_files=None, expected_test_hash=None):
     if not os.path.exists(results_path):
         print("  跳过(无消融结果): {}".format(results_path))
         return
@@ -123,6 +123,8 @@ def create_ablation_chart(results_path, output_path, expected_data_root=None, ex
             raise RuntimeError("消融结果 seed 与当前实验不一致")
         if expected_test_files is not None and results.get("test_files") != list(expected_test_files):
             raise RuntimeError("消融结果测试文件与当前实验不一致")
+        if expected_test_hash is not None and results.get("test_pairs_sha256") != expected_test_hash:
+            raise RuntimeError("消融结果对应的测试图像内容已变化")
         results = results.get("results", [])
     names = [r["name"] for r in results]
     fig, axes = plt.subplots(1, 3, figsize=(14, 4))
@@ -199,4 +201,5 @@ if __name__ == "__main__":
         os.remove(ablation_figure)
     if os.path.isfile(ablation_path):
         create_ablation_chart(ablation_path, ablation_figure,
-                              os.path.abspath(data_root), experiment["seed"], fnames)
+                              os.path.abspath(data_root), experiment["seed"], fnames,
+                              hash_pairs(test_low, test_high, fnames))

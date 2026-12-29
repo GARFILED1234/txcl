@@ -189,11 +189,14 @@ if __name__ == "__main__":
 
     # 只展示本次配置实际使用的模型及其训练历史，不混入其他 seed 的曲线
     for model_key, model_record in experiment.get("models", {}).items():
-        history_path = os.path.join(os.path.dirname(model_record["checkpoint"]), "history.json")
+        history_path = model_record.get("history_path")
         if os.path.isfile(history_path):
             create_training_curve(history_path, "results/images/{}_seed_{}_curve.png".format(model_key, experiment["seed"]))
 
     ablation_path = os.path.join("models", "ablation", "seed_{}".format(experiment["seed"]), "results.json")
+    ablation_figure = "results/images/ablation.png"
+    if os.path.isfile(ablation_figure):
+        os.remove(ablation_figure)
     if os.path.isfile(ablation_path):
-        create_ablation_chart(ablation_path, "results/images/ablation.png",
+        create_ablation_chart(ablation_path, ablation_figure,
                               os.path.abspath(data_root), experiment["seed"], fnames)

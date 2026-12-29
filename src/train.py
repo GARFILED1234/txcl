@@ -80,15 +80,16 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     val_files = set(all_files[:val_count])
 
     train_dataset = _FilteredDataset(train_low, train_high, train_files, image_size, True)
-    val_dataset = _FilteredDataset(train_low, train_high, val_files, image_size, False)
+    # 验证集保留原始分辨率，与最终测试评价口径一致
+    val_dataset = _FilteredDataset(train_low, train_high, val_files, None, False)
 
     train_generator = torch.Generator()
     train_generator.manual_seed(seed)
     train_loader = DataLoader(train_dataset, batch_size=batch_size,
                               shuffle=True, num_workers=0, pin_memory=torch.cuda.is_available(),
                               generator=train_generator)
-    val_loader = DataLoader(val_dataset, batch_size=batch_size,
-                            shuffle=False, num_workers=0, pin_memory=True)
+    val_loader = DataLoader(val_dataset, batch_size=1,
+                            shuffle=False, num_workers=0, pin_memory=torch.cuda.is_available())
 
     print("训练: {}  验证: {}  seed: {}".format(len(train_dataset), len(val_dataset), seed))
 

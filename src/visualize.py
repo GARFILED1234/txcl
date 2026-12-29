@@ -4,6 +4,8 @@ import os, sys, cv2, numpy as np, json
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
+plt.rcParams["axes.unicode_minus"] = False
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from metrics import evaluate_folder
@@ -149,6 +151,13 @@ if __name__ == "__main__":
     test_high = os.path.join(data_root, "test", "high")
     fnames = check_test_pairing(test_low, test_high)
     print("数据: {}  测试配对: {} 对".format(data_root, len(fnames)))
+    config_path = os.path.join("results", "experiment_config.json")
+    if not os.path.exists(config_path):
+        raise FileNotFoundError("缺少实验配置，请先运行 python src/main.py")
+    with open(config_path, "r", encoding="utf-8") as f:
+        experiment = json.load(f)
+    if experiment.get("data_root") != os.path.abspath(data_root) or experiment.get("test_count") != len(fnames) or experiment.get("test_files") != list(fnames):
+        raise RuntimeError("实验配置与当前数据集不一致，请重新运行 python src/main.py")
     if data_root == "data/synthetic":
         print("注意: 合成数据仅用于代码验证")
 
@@ -156,7 +165,10 @@ if __name__ == "__main__":
     dirs = ["histogram_eq", "gamma", "clahe", "zerodce", "improved_zerodce"]
     labels = ["直方图均衡化", "Gamma矫正", "CLAHE", "Zero-DCE", "改进Zero-DCE"]
     valid_dirs, valid_labels = [], []
+    configured_methods = set(experiment.get("methods", []))
     for d, l in zip(dirs, labels):
+        if l not in configured_methods:
+            continue
         full = os.path.join(output_base, d)
         if os.path.isdir(full) and len(list_image_files(full)) > 0:
             valid_dirs.append(full); valid_labels.append(l)

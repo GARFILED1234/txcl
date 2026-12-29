@@ -120,31 +120,42 @@ class AblationBoth(AblationBase):
         return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
 
 
-def estimate_flops_full(model, input_size=(1,3,256,256)):
+def estimate_flops_full(model, input_size=(1, 3, 256, 256)):
+    # 估算卷积、CBAM逐元素操作和曲线增强运算，非逐算子精确 profiler
     model.eval()
     conv_flops = 0
     hooks = []
-    def hook_fn(m, inp, out):
+
+    def hook_fn(module, inputs, output):
         nonlocal conv_flops
-        if isinstance(m, nn.Conv2d):
-            cin = m.in_channels // m.groups
-            cout = m.out_channels
-            k = m.kernel_size[0]
-            hout, wout = out.shape[2], out.shape[3]
-            conv_flops += 2 * cin * cout * k * k * hout * wout
-    for m in model.modules():
-        if isinstance(m, nn.Conv2d):
-            hooks.append(m.register_forward_hook(hook_fn))
+        if isinstance(module, nn.Conv2d):
+            cin = module.in_channels // module.groups
+            cout = module.out_channels
+            kernel_h, kernel_w = module.kernel_size
+            out_h, out_w = output.shape[2], output.shape[3]
+            conv_flops += 2 * cin * cout * kernel_h * kernel_w * out_h * out_w
+
+    for module in model.modules():
+        if isinstance(module, nn.Conv2d):
+            hooks.append(module.register_forward_hook(hook_fn))
     dummy = torch.randn(input_size).to(next(model.parameters()).device)
     with torch.no_grad():
-        out = model.enhance(dummy)
-    for h in hooks: h.remove()
-    B, C, H, W = out.shape
-    iterations = getattr(model, 'n', getattr(model, 'curve_iterations', None))
+        output = model.enhance(dummy)
+    for hook in hooks:
+        hook.remove()
+
+    batch, channels, height, width = output.shape
+    iterations = getattr(model, "n", getattr(model, "curve_iterations", None))
     if iterations is None:
-        raise AttributeError('模型缺少曲线迭代次数属性')
-    elem_flops = iterations * 4 * C * H * W
-    return (conv_flops + elem_flops) / 1e6
+        raise AttributeError("模型缺少曲线迭代次数属性")
+    # 曲线增强: out + a * out * (1 - out)，每次约4次逐元素运算
+    curve_flops = iterations * 4 * batch * channels * height * width
+    # 注意力、拼接、激活、池化等未逐项展开，单独注明为估算值
+    attention_flops = 0
+    for module in model.modules():
+        if isinstance(module, CBAM):
+            attention_flops += 4 * batch * channels * height * width
+    return (conv_flops + curve_flops + attention_flops) / 1e6
 
 
 def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, wd):
@@ -244,7 +255,7 @@ def evaluate_model(model, test_low_dir, test_high_dir):
         "psnr": float(np.mean(psnr_list)),
         "ssim": float(np.mean(ssim_list)),
         "time_ms": float(np.mean(times)*1000),
-        "flops": float(flops),
+        "flops_estimated": float(flops),
         "params": count_parameters(model),
     }
 
@@ -300,13 +311,13 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
     print("")
     print("=" * 80)
     print("{:25s} {:>8s} {:>8s} {:>8s} {:>10s} {:>10s}".format(
-        "变体", "PSNR", "SSIM", "参数量", "FLOPs(M)", "推理ms"))
+        "变体", "PSNR", "SSIM", "参数量", "估算FLOPs(M)", "推理ms"))
     print("-" * 80)
     base_psnr = all_results[0]["psnr"]
     for r in all_results:
         d = r["psnr"] - base_psnr
         print("{:25s} {:7.2f}{:+5.2f} {:7.4f} {:>6,}  {:>8.2f}  {:>8.2f}".format(
-            r["name"], r["psnr"], d, r["ssim"], r["params"], r["flops"], r["time_ms"]))
+            r["name"], r["psnr"], d, r["ssim"], r["params"], r["flops_estimated"], r["time_ms"]))
     print("=" * 80)
 
     with open(os.path.join(save_dir, "results.json"), "w") as f:

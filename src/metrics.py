@@ -1,26 +1,23 @@
-# 暗图像增强 - 评价指标（最终版）
-# 标准PSNR/SSIM + 自实现的无参考指标（非标准NIQE/BRISQUE）
+# 暗图像增强 - 评价指标
+# PSNR/SSIM为标准指标，MSCN标准差和梯度统计量为自定义指标
 
+import os
 import cv2
 import numpy as np
-import os
 from skimage.metrics import peak_signal_noise_ratio as psnr
 from skimage.metrics import structural_similarity as ssim
+from common import list_image_files, check_data_pairing
 
 
 def calculate_psnr(img1, img2):
-    # 标准PSNR (dB), 有参考, 越大越好
     return psnr(img1, img2, data_range=255)
 
 
 def calculate_ssim(img1, img2):
-    # 标准SSIM [0,1], 有参考, 越接近1越好
     return ssim(img1, img2, channel_axis=2, data_range=255)
 
 
 def calculate_mscn_std(img):
-    # MSCN系数标准差, 无参考, 越小越好
-    # 反映图像自然度的统计量，非标准NIQE
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float64)
     kernel = np.ones((7, 7)) / 49
     mu = cv2.filter2D(gray, -1, kernel)
@@ -30,8 +27,6 @@ def calculate_mscn_std(img):
 
 
 def calculate_gradient_statistic(img):
-    # 梯度统计量, 无参考, 越小越好
-    # 基于梯度幅值均值和标准差的比值，非标准BRISQUE
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float64)
     kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]])
     ky = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]])
@@ -42,56 +37,58 @@ def calculate_gradient_statistic(img):
 
 
 def calculate_mean_brightness(img):
-    # 平均亮度, 衡量增强程度
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    return float(np.mean(gray))
+    return float(np.mean(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)))
 
 
-def evaluate_folder(enhanced_dir, high_dir=None, method_name=''):
-    results = {
-        'psnr': [], 'ssim': [],
-        'mscn_std': [], 'grad_stat': [], 'brightness': []
-    }
-    fnames = sorted(os.listdir(enhanced_dir))
-    for fname in fnames:
+def evaluate_folder(enhanced_dir, high_dir, method_name="", expected_files=None):
+    # 严格评价：文件缺失、额外结果、读取失败、尺寸不一致均直接报错
+    enhanced_files = set(list_image_files(enhanced_dir))
+    gt_files = set(list_image_files(high_dir))
+    if expected_files is None:
+        expected_files = sorted(gt_files)
+    else:
+        expected_files = sorted(expected_files)
+    expected_set = set(expected_files)
+    if enhanced_files != expected_set:
+        missing = sorted(expected_set - enhanced_files)
+        extra = sorted(enhanced_files - expected_set)
+        raise FileNotFoundError(
+            "{} 结果不完整: 缺失{}个 额外{}个. 缺失示例:{} 额外示例:{}".format(
+                method_name, len(missing), len(extra), missing[:3], extra[:3]))
+    if gt_files != expected_set:
+        raise FileNotFoundError("GT文件集合与预期评价集合不一致")
+
+    values = {"psnr": [], "ssim": [], "mscn_std": [], "grad_stat": [], "brightness": []}
+    for fname in expected_files:
         enh = cv2.imread(os.path.join(enhanced_dir, fname))
-        if enh is None:
-            continue
-        if high_dir:
-            gt_path = os.path.join(high_dir, fname)
-            if os.path.exists(gt_path):
-                gt = cv2.imread(gt_path)
-                if enh.shape == gt.shape:
-                    results['psnr'].append(calculate_psnr(enh, gt))
-                    results['ssim'].append(calculate_ssim(enh, gt))
-        results['mscn_std'].append(calculate_mscn_std(enh))
-        results['grad_stat'].append(calculate_gradient_statistic(enh))
-        results['brightness'].append(calculate_mean_brightness(enh))
-
-    avg = {}
-    for k in results:
-        if results[k]:
-            avg[k] = np.mean(results[k])
-    avg['method'] = method_name
-    avg['count'] = len(results['psnr']) if results['psnr'] else len(results['mscn_std'])
+        gt = cv2.imread(os.path.join(high_dir, fname))
+        if enh is None or gt is None:
+            raise RuntimeError("评价图片读取失败: {}".format(fname))
+        if enh.shape != gt.shape:
+            raise ValueError(
+                "评价图片尺寸不一致: {} 增强{} GT{}".format(fname, enh.shape, gt.shape))
+        values["psnr"].append(calculate_psnr(enh, gt))
+        values["ssim"].append(calculate_ssim(enh, gt))
+        values["mscn_std"].append(calculate_mscn_std(enh))
+        values["grad_stat"].append(calculate_gradient_statistic(enh))
+        values["brightness"].append(calculate_mean_brightness(enh))
+    if not expected_files:
+        raise ValueError("评价样本数为0")
+    avg = {key: float(np.mean(vals)) for key, vals in values.items()}
+    avg["method"] = method_name
+    avg["count"] = len(expected_files)
     return avg
 
 
 def print_results(all_results):
-    print('')
-    print('=' * 80)
-    print('{:20s} {:>8s} {:>8s} {:>10s} {:>10s} {:>10s}'.format(
-        '方法', 'PSNR', 'SSIM', 'MSCNstd', 'GradStat', '亮度'))
-    print('-' * 80)
+    print("")
+    print("=" * 88)
+    print("{:20s} {:>8s} {:>8s} {:>10s} {:>10s} {:>10s} {:>6s}".format(
+        "方法", "PSNR", "SSIM", "MSCNstd", "GradStat", "亮度", "数量"))
+    print("-" * 88)
     for r in all_results:
-        psnr_s = '{:.2f}'.format(r.get('psnr', 0)) if r.get('psnr') else 'N/A'
-        ssim_s = '{:.4f}'.format(r.get('ssim', 0)) if r.get('ssim') else 'N/A'
-        mscn_s = '{:.4f}'.format(r.get('mscn_std', 0)) if r.get('mscn_std') else 'N/A'
-        grad_s = '{:.4f}'.format(r.get('grad_stat', 0)) if r.get('grad_stat') else 'N/A'
-        bri_s = '{:.1f}'.format(r.get('brightness', 0)) if r.get('brightness') else 'N/A'
-        print('{:20s} {:>8s} {:>8s} {:>10s} {:>10s} {:>10s}'.format(
-            r.get('method', ''), psnr_s, ssim_s, mscn_s, grad_s, bri_s))
-    print('=' * 80)
-    print('PSNR/SSIM: 越大越好 | MSCNstd/GradStat: 越小越好')
-    print('MSCNstd: MSCN系数标准差(自实现) | GradStat: 梯度统计量(自实现)')
-    print('注意: MSCNstd和GradStat为自实现无参考指标，非标准NIQE/BRISQUE')
+        print("{:20s} {:8.2f} {:8.4f} {:10.4f} {:10.4f} {:10.1f} {:6d}".format(
+            r["method"], r["psnr"], r["ssim"], r["mscn_std"],
+            r["grad_stat"], r["brightness"], r["count"]))
+    print("=" * 88)
+    print("PSNR/SSIM越大越好；MSCNstd/GradStat为自定义指标，不是标准NIQE/BRISQUE")

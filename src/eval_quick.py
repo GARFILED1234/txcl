@@ -1,54 +1,45 @@
-# 暗图像增强 - 快速评价（与 metrics.py 指标名一致）
+# 暗图像增强 - 快速评价
+# 与main.py使用相同的数据选择和严格评价逻辑
 
-import os, sys, cv2, numpy as np
+import os
+import sys
+import argparse
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from metrics import calculate_psnr, calculate_ssim, calculate_mscn_std, calculate_gradient_statistic, calculate_mean_brightness
+from common import resolve_data_root, check_data_pairing
+from metrics import evaluate_folder, print_results
 
-test_high = 'data/synthetic/test/high'
-if not os.path.exists(test_high):
-    test_high = 'data/LOL/test/high'
-
-results_root = 'results/images'
-methods = {
-    'histogram_eq': '直方图均衡化',
-    'gamma': 'Gamma矫正(2.2)',
-    'gamma_1.5': 'Gamma矫正(1.5)',
-    'gamma_3.0': 'Gamma矫正(3.0)',
-    'clahe': 'CLAHE(2.0)',
-    'clahe_4.0': 'CLAHE(4.0)',
-    'zerodce': 'Zero-DCE',
-    'improved_zerodce': '改进Zero-DCE',
+METHODS = {
+    "histogram_eq": "直方图均衡化",
+    "gamma": "Gamma矫正(2.2)",
+    "gamma_1.5": "Gamma矫正(1.5)",
+    "gamma_3.0": "Gamma矫正(3.0)",
+    "clahe": "CLAHE(2.0)",
+    "clahe_4.0": "CLAHE(4.0)",
+    "zerodce": "Zero-DCE",
+    "improved_zerodce": "改进Zero-DCE",
 }
 
-print('=' * 80)
-print('{:20s} {:>8s} {:>8s} {:>10s} {:>10s} {:>10s}'.format(
-    '方法', 'PSNR', 'SSIM', 'MSCNstd', 'GradStat', '亮度'))
-print('-' * 80)
 
-for dir_name, display_name in methods.items():
-    enhanced_dir = os.path.join(results_root, dir_name)
-    if not os.path.exists(enhanced_dir):
-        continue
-    psnr_l, ssim_l, mscn_l, grad_l, bri_l = [], [], [], [], []
-    for fname in os.listdir(enhanced_dir):
-        enh = cv2.imread(os.path.join(enhanced_dir, fname))
-        gt_path = os.path.join(test_high, fname)
-        if enh is None:
-            continue
-        if os.path.exists(gt_path):
-            gt = cv2.imread(gt_path)
-            if enh.shape == gt.shape:
-                psnr_l.append(calculate_psnr(enh, gt))
-                ssim_l.append(calculate_ssim(enh, gt))
-        mscn_l.append(calculate_mscn_std(enh))
-        grad_l.append(calculate_gradient_statistic(enh))
-        bri_l.append(calculate_mean_brightness(enh))
+def main(data_root=None):
+    data_root = resolve_data_root(data_root, "test")
+    test_high = os.path.join(data_root, "test", "high")
+    test_low = os.path.join(data_root, "test", "low")
+    expected_files = check_data_pairing(test_low, test_high, min_pairs=1)
+    print("数据: {}  评价图片: {} 对".format(data_root, len(expected_files)))
+    results = []
+    for directory, name in METHODS.items():
+        enhanced_dir = os.path.join("results/images", directory)
+        if os.path.isdir(enhanced_dir):
+            results.append(evaluate_folder(
+                enhanced_dir, test_high, name, expected_files=expected_files))
+    if not results:
+        raise FileNotFoundError("没有可评价的结果，请先运行 python src/main.py")
+    print_results(results)
 
-    def avg(lst):
-        return np.mean(lst) if lst else 0
-    print('{:20s} {:8.2f} {:8.4f} {:10.4f} {:10.4f} {:10.1f}'.format(
-        display_name, avg(psnr_l), avg(ssim_l), avg(mscn_l), avg(grad_l), avg(bri_l)))
 
-print('=' * 80)
-print('PSNR/SSIM: 越大越好 | MSCNstd/GradStat: 越小越好')
-print('MSCNstd: MSCN系数标准差(自实现) | GradStat: 梯度统计量(自实现)')
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data_root", type=str, default=None)
+    args = parser.parse_args()
+    main(args.data_root)

@@ -13,8 +13,8 @@ class LowLightDataset(Dataset):
     def __init__(self, low_dir, high_dir, image_size=256, is_train=True):
         self.low_dir = low_dir
         self.high_dir = high_dir
-        if not isinstance(image_size, int) or image_size < 11:
-            raise ValueError("image_size 必须是 >= 11 的整数")
+        if image_size is not None and (not isinstance(image_size, int) or image_size < 11):
+            raise ValueError("image_size 必须是 None 或 >= 11 的整数")
         self.image_size = image_size
         self.is_train = is_train
         self.filenames = check_data_pairing(low_dir, high_dir, min_pairs=1)
@@ -44,6 +44,8 @@ class LowLightDataset(Dataset):
                     os.path.basename(fname), low.shape[:2], high.shape[:2]))
         h, w = low.shape[:2]
         size = self.image_size
+        if size is None:
+            return low, high
         if h == size and w == size:
             return low, high
         if min(h, w) < size:
@@ -103,14 +105,14 @@ def create_dataloaders(data_root, batch_size=8, image_size=256,
     train_files = set(all_files[val_count:])
     val_files = set(all_files[:val_count])
     train_dataset = _FilteredDataset(train_low, train_high, train_files, image_size, True)
-    val_dataset = _FilteredDataset(train_low, train_high, val_files, image_size, False)
-    test_dataset = LowLightDataset(test_low, test_high, image_size, False)
+    val_dataset = _FilteredDataset(train_low, train_high, val_files, None, False)
+    test_dataset = LowLightDataset(test_low, test_high, None, False)
     generator = torch.Generator()
     generator.manual_seed(seed)
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True,
                               num_workers=num_workers, pin_memory=torch.cuda.is_available(),
                               generator=generator)
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False,
+    val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False,
                             num_workers=num_workers, pin_memory=torch.cuda.is_available())
     test_loader = DataLoader(test_dataset, batch_size=1, shuffle=False,
                              num_workers=num_workers, pin_memory=torch.cuda.is_available())

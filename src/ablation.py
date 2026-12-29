@@ -9,6 +9,7 @@ from models import CBAM, MultiScaleDilatedConv, count_parameters
 from dataset import _FilteredDataset
 from metrics import calculate_psnr, calculate_ssim
 from common import list_image_files, resolve_data_root, check_data_pairing
+from experiment_utils import hash_pairs
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
@@ -358,6 +359,8 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
                    "learning_rate": lr, "image_size": image_size,
                    "train_files": sorted(train_ds.filenames),
                    "val_files": sorted(val_ds.filenames), "test_files": list(test_files),
+                   "train_pairs_sha256": hash_pairs(train_low, train_high, train_ds.filenames),
+                   "val_pairs_sha256": hash_pairs(train_low, train_high, val_ds.filenames),
                    "results": all_results}, f, ensure_ascii=False, indent=2)
     print("结果: {}".format(save_dir))
     return all_results

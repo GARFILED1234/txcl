@@ -161,9 +161,9 @@ if __name__ == '__main__':
 
     # 训练曲线
     for m in ['zerodce', 'improved_zerodce']:
-        create_training_curve('models/{}_history.json'.format(m),
+        create_training_curve('models/zerodce/seed_42/history.json'.format(m),
                               'results/images/{}_curve.png'.format(m))
 
     # 消融图
-    create_ablation_chart('models/ablation_results.json',
+    create_ablation_chart('models/ablation/seed_42/results.json',
                           'results/images/ablation.png')

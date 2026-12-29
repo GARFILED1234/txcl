@@ -125,6 +125,13 @@ def create_ablation_chart(results_path, output_path, expected_data_root=None, ex
             raise RuntimeError("消融结果测试文件与当前实验不一致")
         if expected_test_hash is not None and results.get("test_pairs_sha256") != expected_test_hash:
             raise RuntimeError("消融结果对应的测试图像内容已变化")
+        if expected_data_root is not None:
+            train_low_dir = os.path.join(expected_data_root, "train", "low")
+            train_high_dir = os.path.join(expected_data_root, "train", "high")
+            if hash_pairs(train_low_dir, train_high_dir, results.get("train_files", [])) != results.get("train_pairs_sha256"):
+                raise RuntimeError("消融训练集内容与当前数据不一致")
+            if hash_pairs(train_low_dir, train_high_dir, results.get("val_files", [])) != results.get("val_pairs_sha256"):
+                raise RuntimeError("消融验证集内容与当前数据不一致")
         results = results.get("results", [])
     names = [r["name"] for r in results]
     fig, axes = plt.subplots(1, 3, figsize=(14, 4))

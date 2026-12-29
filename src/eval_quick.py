@@ -8,6 +8,7 @@ import json
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import resolve_data_root, check_data_pairing
+from experiment_utils import load_and_validate_manifest
 from metrics import evaluate_folder, print_results
 
 METHODS = {
@@ -28,17 +29,11 @@ def main(data_root=None):
     test_low = os.path.join(data_root, "test", "low")
     expected_files = check_data_pairing(test_low, test_high, min_pairs=1)
     print("数据: {}  评价图片: {} 对".format(data_root, len(expected_files)))
-    config_path = os.path.join("results", "experiment_config.json")
-    if not os.path.exists(config_path):
-        raise FileNotFoundError("缺少实验配置，请先运行 python src/main.py")
-    with open(config_path, "r", encoding="utf-8") as f:
-        experiment = json.load(f)
-    if experiment.get("data_root") != os.path.abspath(data_root) or experiment.get("test_count") != len(expected_files) or experiment.get("test_files") != list(expected_files):
-        raise RuntimeError("实验配置与当前数据集不一致，请重新运行 python src/main.py")
+    experiment = load_and_validate_manifest(data_root, test_low, test_high, expected_files)
     results = []
-    configured_methods = set(experiment.get("methods", []))
+    configured_methods = experiment.get("methods", {})
     for directory, name in METHODS.items():
-        if name not in configured_methods:
+        if directory not in configured_methods:
             continue
         enhanced_dir = os.path.join("results/images", directory)
         if os.path.isdir(enhanced_dir):

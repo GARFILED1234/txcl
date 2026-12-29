@@ -1,0 +1,8 @@
+torch>=2.0
+torchvision>=0.15
+opencv-python>=4.5
+numpy>=1.21
+scipy>=1.7
+scikit-image>=0.19
+matplotlib>=3.5
+tqdm>=4.60

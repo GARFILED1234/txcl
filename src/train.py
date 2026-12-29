@@ -166,8 +166,8 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     torch.save({
         "epoch": best_epoch, "seed": seed, "model_type": model_type,
         "model_state_dict": best_state_dict,
-        "val_psnr": best_val_psnr,
-        "val_ssim": history["val_ssim"][best_epoch - 1],
+        "val_psnr": float(best_val_psnr),
+        "val_ssim": float(history["val_ssim"][best_epoch - 1]),
         "config": train_config,
     }, save_path)
     torch.save({

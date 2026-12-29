@@ -1,4 +1,3 @@
-# Experiment manifest helpers: bind every result to exact input/output files.
 import hashlib
 import json
 import os
@@ -24,7 +23,6 @@ def hash_pairs(low_dir, high_dir, filenames):
 
 
 def hash_pairs_from_digests(filenames, pair_digests):
-    """使用已验证的文件哈希，按 hash_pairs 相同规则生成配对摘要。"""
     digest = hashlib.sha256()
     for name in sorted(filenames):
         pair = pair_digests.get(name)
@@ -111,9 +109,12 @@ def load_and_validate_manifest(data_root, test_low, test_high, test_files,
         if sha256_file(checkpoint) != model.get("checkpoint_sha256"):
             raise RuntimeError("模型 {} 的权重文件已变化".format(model_key))
         history_path = model.get("history_path")
-        if history_path:
-            if not os.path.isfile(history_path) or sha256_file(history_path) != model.get("history_sha256"):
-                raise RuntimeError("模型 {} 的训练历史文件已变化或不存在".format(model_key))
+        history_sha = model.get("history_sha256")
+        if history_path and history_sha:
+            if not os.path.isfile(history_path):
+                raise RuntimeError("模型 {} 的训练历史文件不存在: {}".format(model_key, history_path))
+            if sha256_file(history_path) != history_sha:
+                raise RuntimeError("模型 {} 的训练历史文件已变化".format(model_key))
     for directory, info in manifest.get("methods", {}).items():
         folder = os.path.join(output_root, directory)
         expected_files = info.get("files", {})

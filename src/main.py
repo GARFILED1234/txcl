@@ -21,7 +21,6 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 def find_model_path(model_name, seed=42):
     candidates = [
         os.path.join("models", model_name, "seed_{}".format(seed), "best.pth"),
-        os.path.join("models", "seed_{}".format(seed), "best.pth"),
         os.path.join("models", "{}_best.pth".format(model_name)),
     ]
     for path in candidates:
@@ -34,6 +33,12 @@ def load_model(model, model_path):
     if not model_path or not os.path.exists(model_path):
         raise FileNotFoundError("模型权重不存在: {}".format(model_path))
     ckpt = torch.load(model_path, map_location=device, weights_only=True)
+    if not isinstance(ckpt, dict) or "model_state_dict" not in ckpt:
+        raise ValueError("权重文件格式不正确: {}".format(model_path))
+    checkpoint_type = ckpt.get("model_type")
+    expected_type = "zerodce" if model.__class__.__name__ == "ZeroDCE" else "improved_zerodce"
+    if checkpoint_type is not None and checkpoint_type != expected_type:
+        raise ValueError("权重模型类型不匹配: {} != {}".format(checkpoint_type, expected_type))
     model.load_state_dict(ckpt["model_state_dict"])
     print("  加载: {} (epoch={} PSNR={:.2f})".format(
         model_path, ckpt.get("epoch", "?"), ckpt.get("val_psnr", 0)))

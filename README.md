@@ -18,6 +18,7 @@ src/                      - 源代码
   visualize.py            - 可视化(对比图/柱状图/训练曲线/消融图)
   gen_data.py             - 合成数据生成
   eval_quick.py           - 快速评价
+  experiment_utils.py     - 实验配置、数据/权重/结果哈希校验
 
 data/synthetic/           - 合成数据(200训练+20测试，仅用于代码验证)
 models/{model_type}/seed_*/ - 训练权重(按模型类型和种子隔离)

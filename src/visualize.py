@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from metrics import evaluate_folder
+from common import resolve_data_root, check_data_pairing
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
 
@@ -17,25 +18,11 @@ def list_image_files(directory):
 
 
 def resolve_test_root():
-    for d in ["data/LOL", "data/synthetic"]:
-        p = os.path.join(d, "test", "low")
-        if os.path.exists(p) and len(list_image_files(p)) > 0:
-            return d
-    raise FileNotFoundError("无测试数据! python src/gen_data.py")
+    return resolve_data_root(None, "test")
 
 
 def check_test_pairing(low_dir, high_dir):
-    low_set = set(list_image_files(low_dir))
-    high_set = set(list_image_files(high_dir))
-    common = low_set & high_set
-    only_low = low_set - high_set
-    only_high = high_set - low_set
-    if only_low or only_high:
-        raise FileNotFoundError(
-            "测试集文件不匹配! low多余{} high多余{}".format(len(only_low), len(only_high)))
-    if len(common) == 0:
-        raise FileNotFoundError("测试集无配对")
-    return sorted(common)
+    return check_data_pairing(low_dir, high_dir, min_pairs=1)
 
 
 def read_image_checked(path):
@@ -45,14 +32,13 @@ def read_image_checked(path):
     return img
 
 
-def create_comparison_figure(low_path, enhanced_dirs, labels, output_path):
+def create_comparison_figure(low_path, high_path, enhanced_dirs, labels, output_path):
     n = len(enhanced_dirs) + 2
     fig, axes = plt.subplots(1, n, figsize=(3.5 * n, 4))
     low = cv2.cvtColor(read_image_checked(low_path), cv2.COLOR_BGR2RGB)
     axes[0].imshow(low); axes[0].set_title("暗光原图", fontsize=10); axes[0].axis("off")
-    gt_path = low_path.replace("low", "high")
-    if os.path.exists(gt_path):
-        axes[1].imshow(cv2.cvtColor(read_image_checked(gt_path), cv2.COLOR_BGR2RGB))
+    if os.path.exists(high_path):
+        axes[1].imshow(cv2.cvtColor(read_image_checked(high_path), cv2.COLOR_BGR2RGB))
         axes[1].set_title("参考图像(GT)", fontsize=10)
     axes[1].axis("off")
     fname = os.path.basename(low_path)
@@ -177,9 +163,11 @@ if __name__ == "__main__":
 
     if valid_dirs:
         first_img = os.path.join(test_low, fnames[0])
-        create_comparison_figure(first_img, valid_dirs, valid_labels,
+        first_gt = os.path.join(test_high, fnames[0])
+        create_comparison_figure(first_img, first_gt, valid_dirs, valid_labels,
                                  "results/images/comparison.png")
-        all_r = [evaluate_folder(d, test_high, l) for d, l in zip(valid_dirs, valid_labels)]
+        all_r = [evaluate_folder(d, test_high, l, expected_files=fnames)
+                 for d, l in zip(valid_dirs, valid_labels)]
         create_bar_chart(all_r, "results/images/metrics_bar.png")
 
     # 自动发现所有 seed 目录下的训练历史

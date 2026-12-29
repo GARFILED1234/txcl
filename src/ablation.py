@@ -121,7 +121,7 @@ class AblationBoth(AblationBase):
 
 
 def estimate_flops_full(model, input_size=(1, 3, 256, 256)):
-    # 估算卷积、CBAM逐元素操作和曲线增强运算，非逐算子精确 profiler
+    # 仅估算卷积和曲线增强主要运算；不是完整逐算子 FLOPs profiler
     model.eval()
     conv_flops = 0
     hooks = []
@@ -296,7 +296,10 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
     val_count = max(1, int(len(all_files)*0.15))
     train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), image_size, True)
     val_ds = _FilteredDataset(train_low, train_high, set(all_files[:val_count]), image_size, False)
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+    train_generator = torch.Generator()
+    train_generator.manual_seed(seed + 1)
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True,
+                              generator=train_generator)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
 
     variants = [

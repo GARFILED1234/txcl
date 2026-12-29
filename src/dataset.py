@@ -30,19 +30,18 @@ class LowLightDataset(Dataset):
             raise RuntimeError("无法读取配对图像: {}".format(fname))
         low_img = cv2.cvtColor(low_img, cv2.COLOR_BGR2RGB)
         high_img = cv2.cvtColor(high_img, cv2.COLOR_BGR2RGB)
-        self._current_fname = fname
-        low_img, high_img = self._unified_preprocess(low_img, high_img)
+        low_img, high_img = self._unified_preprocess(low_img, high_img, fname)
         if self.is_train:
             low_img, high_img = self._sync_augment(low_img, high_img)
         low_tensor = torch.from_numpy(low_img / 255.0).float().permute(2, 0, 1)
         high_tensor = torch.from_numpy(high_img / 255.0).float().permute(2, 0, 1)
         return low_tensor, high_tensor, fname
 
-    def _unified_preprocess(self, low, high):
+    def _unified_preprocess(self, low, high, fname=""):
         if low.shape[:2] != high.shape[:2]:
             raise ValueError(
                 "配对图像尺寸不一致: {} low={} high={}；请先核实配对关系，勿自动拉伸GT".format(
-                    os.path.basename(getattr(self, "_current_fname", "")), low.shape[:2], high.shape[:2]))
+                    os.path.basename(fname), low.shape[:2], high.shape[:2]))
         h, w = low.shape[:2]
         size = self.image_size
         if h == size and w == size:
@@ -77,6 +76,8 @@ class _FilteredDataset(LowLightDataset):
     def __init__(self, low_dir, high_dir, file_set, image_size, is_train):
         self.low_dir = low_dir
         self.high_dir = high_dir
+        if not isinstance(image_size, int) or image_size < 11:
+            raise ValueError("image_size 必须是 >= 11 的整数")
         self.image_size = image_size
         self.is_train = is_train
         self.filenames = sorted(file_set)

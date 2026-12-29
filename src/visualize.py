@@ -162,8 +162,8 @@ if __name__ == "__main__":
         print("注意: 合成数据仅用于代码验证")
 
     output_base = "results/images"
-    dirs = ["histogram_eq", "gamma", "clahe", "zerodce", "improved_zerodce"]
-    labels = ["直方图均衡化", "Gamma矫正", "CLAHE", "Zero-DCE", "改进Zero-DCE"]
+    dirs = ["histogram_eq", "gamma", "gamma_1.5", "gamma_3.0", "clahe", "clahe_4.0", "zerodce", "improved_zerodce"]
+    labels = ["直方图均衡化", "Gamma(2.2)", "Gamma(1.5)", "Gamma(3.0)", "CLAHE(2.0)", "CLAHE(4.0)", "Zero-DCE", "改进Zero-DCE"]
     valid_dirs, valid_labels = [], []
     configured_methods = set(experiment.get("methods", []))
     for d, l in zip(dirs, labels):

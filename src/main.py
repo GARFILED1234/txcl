@@ -128,6 +128,9 @@ def run_dl(model, model_path, name, test_low, output, fnames, expected_seed, exp
     print("  参数: {:,}  推理: {:.3f}s/张".format(count_parameters(model), avg_time))
     return {"checkpoint": os.path.abspath(model_path),
             "checkpoint_sha256": sha256_file(model_path),
+            "history_path": os.path.join(os.path.dirname(os.path.abspath(model_path)), "history.json"),
+            "history_sha256": sha256_file(os.path.join(os.path.dirname(os.path.abspath(model_path)), "history.json"))
+                if os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(model_path)), "history.json")) else None,
             "model_type": checkpoint["model_type"], "seed": checkpoint.get("seed"),
             "epoch": checkpoint.get("epoch"), "val_psnr": checkpoint.get("val_psnr"),
             "val_ssim": checkpoint.get("val_ssim"), "training_config": checkpoint.get("config", {}),

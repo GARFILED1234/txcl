@@ -360,6 +360,7 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
                    "train_files": sorted(train_ds.filenames),
                    "val_files": sorted(val_ds.filenames), "test_files": list(test_files),
                    "train_pairs_sha256": hash_pairs(train_low, train_high, train_ds.filenames),
+                   "test_pairs_sha256": hash_pairs(test_low, test_high, test_files),
                    "val_pairs_sha256": hash_pairs(train_low, train_high, val_ds.filenames),
                    "results": all_results}, f, ensure_ascii=False, indent=2)
     print("结果: {}".format(save_dir))

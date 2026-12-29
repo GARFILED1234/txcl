@@ -10,7 +10,7 @@ plt.rcParams["axes.unicode_minus"] = False
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from metrics import evaluate_folder
 from common import resolve_data_root, check_data_pairing
-from experiment_utils import load_and_validate_manifest, hash_pairs
+from experiment_utils import load_and_validate_manifest, hash_pairs, hash_pairs_from_digests
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
 
@@ -108,31 +108,44 @@ def create_training_curve(history_path, output_path):
     print("训练曲线: {}".format(output_path))
 
 
-def create_ablation_chart(results_path, output_path, expected_data_root=None, expected_seed=None, expected_test_files=None, expected_test_hash=None):
+def create_ablation_chart(results_path, output_path, manifest):
     if not os.path.exists(results_path):
         print("  跳过(无消融结果): {}".format(results_path))
         return
-    with open(results_path, "r") as f:
-        results = json.load(f)
-    if not isinstance(results, dict) or results.get("schema_version") != 2:
+    with open(results_path, "r", encoding="utf-8") as f:
+        metadata = json.load(f)
+    if not isinstance(metadata, dict) or metadata.get("schema_version") != 2:
         raise RuntimeError("消融结果缺少当前版本实验元数据，请重新运行消融实验")
-    if isinstance(results, dict):
-        if expected_data_root is not None and results.get("data_root") != expected_data_root:
-            raise RuntimeError("消融结果数据集与当前实验不一致")
-        if expected_seed is not None and results.get("seed") != expected_seed:
-            raise RuntimeError("消融结果 seed 与当前实验不一致")
-        if expected_test_files is not None and results.get("test_files") != list(expected_test_files):
-            raise RuntimeError("消融结果测试文件与当前实验不一致")
-        if expected_test_hash is not None and results.get("test_pairs_sha256") != expected_test_hash:
-            raise RuntimeError("消融结果对应的测试图像内容已变化")
-        if expected_data_root is not None:
-            train_low_dir = os.path.join(expected_data_root, "train", "low")
-            train_high_dir = os.path.join(expected_data_root, "train", "high")
-            if hash_pairs(train_low_dir, train_high_dir, results.get("train_files", [])) != results.get("train_pairs_sha256"):
-                raise RuntimeError("消融训练集内容与当前数据不一致")
-            if hash_pairs(train_low_dir, train_high_dir, results.get("val_files", [])) != results.get("val_pairs_sha256"):
-                raise RuntimeError("消融验证集内容与当前数据不一致")
-        results = results.get("results", [])
+
+    # 主 manifest 已验证测试集每张图片的内容哈希，直接复用，不重复读取测试图片。
+    expected_data_root = manifest.get("data_root")
+    expected_test_files = manifest.get("test_files", [])
+    if metadata.get("data_root") != expected_data_root:
+        raise RuntimeError("消融结果数据集与当前实验不一致")
+    if metadata.get("seed") != manifest.get("seed"):
+        raise RuntimeError("消融结果 seed 与当前实验不一致")
+    if metadata.get("test_files") != expected_test_files:
+        raise RuntimeError("消融结果测试文件与当前实验不一致")
+
+    manifest_test_hash = hash_pairs_from_digests(expected_test_files, manifest.get("inputs", {}))
+    if metadata.get("test_pairs_sha256") != manifest_test_hash:
+        raise RuntimeError("消融结果对应的测试图像内容与当前实验不一致")
+
+    # 训练集和验证集不在主 manifest 的输入范围内，仍需独立校验。
+    train_low_dir = os.path.join(expected_data_root, "train", "low")
+    train_high_dir = os.path.join(expected_data_root, "train", "high")
+    train_files = metadata.get("train_files", [])
+    val_files = metadata.get("val_files", [])
+    if not train_files or not val_files:
+        raise RuntimeError("消融结果缺少训练集或验证集文件清单")
+    if hash_pairs(train_low_dir, train_high_dir, train_files) != metadata.get("train_pairs_sha256"):
+        raise RuntimeError("消融训练集内容与当前数据不一致")
+    if hash_pairs(train_low_dir, train_high_dir, val_files) != metadata.get("val_pairs_sha256"):
+        raise RuntimeError("消融验证集内容与当前数据不一致")
+
+    results = metadata.get("results", [])
+    if not results:
+        raise RuntimeError("消融结果为空")
     names = [r["name"] for r in results]
     fig, axes = plt.subplots(1, 3, figsize=(14, 4))
     psnr_vals = [r["psnr"] for r in results]
@@ -207,6 +220,4 @@ if __name__ == "__main__":
     if os.path.isfile(ablation_figure):
         os.remove(ablation_figure)
     if os.path.isfile(ablation_path):
-        create_ablation_chart(ablation_path, ablation_figure,
-                              os.path.abspath(data_root), experiment["seed"], fnames,
-                              hash_pairs(test_low, test_high, fnames))
+        create_ablation_chart(ablation_path, ablation_figure, experiment)

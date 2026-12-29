@@ -114,6 +114,8 @@ def create_ablation_chart(results_path, output_path, expected_data_root=None, ex
         return
     with open(results_path, "r") as f:
         results = json.load(f)
+    if not isinstance(results, dict) or results.get("schema_version") != 2:
+        raise RuntimeError("消融结果缺少当前版本实验元数据，请重新运行消融实验")
     if isinstance(results, dict):
         if expected_data_root is not None and results.get("data_root") != expected_data_root:
             raise RuntimeError("消融结果数据集与当前实验不一致")

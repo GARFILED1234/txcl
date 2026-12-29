@@ -10,6 +10,7 @@ plt.rcParams["axes.unicode_minus"] = False
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from metrics import evaluate_folder
 from common import resolve_data_root, check_data_pairing
+from experiment_utils import load_and_validate_manifest
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
 
@@ -107,12 +108,20 @@ def create_training_curve(history_path, output_path):
     print("训练曲线: {}".format(output_path))
 
 
-def create_ablation_chart(results_path, output_path):
+def create_ablation_chart(results_path, output_path, expected_data_root=None, expected_seed=None, expected_test_files=None):
     if not os.path.exists(results_path):
         print("  跳过(无消融结果): {}".format(results_path))
         return
     with open(results_path, "r") as f:
         results = json.load(f)
+    if isinstance(results, dict):
+        if expected_data_root is not None and results.get("data_root") != expected_data_root:
+            raise RuntimeError("消融结果数据集与当前实验不一致")
+        if expected_seed is not None and results.get("seed") != expected_seed:
+            raise RuntimeError("消融结果 seed 与当前实验不一致")
+        if expected_test_files is not None and results.get("test_files") != list(expected_test_files):
+            raise RuntimeError("消融结果测试文件与当前实验不一致")
+        results = results.get("results", [])
     names = [r["name"] for r in results]
     fig, axes = plt.subplots(1, 3, figsize=(14, 4))
     psnr_vals = [r["psnr"] for r in results]
@@ -151,13 +160,7 @@ if __name__ == "__main__":
     test_high = os.path.join(data_root, "test", "high")
     fnames = check_test_pairing(test_low, test_high)
     print("数据: {}  测试配对: {} 对".format(data_root, len(fnames)))
-    config_path = os.path.join("results", "experiment_config.json")
-    if not os.path.exists(config_path):
-        raise FileNotFoundError("缺少实验配置，请先运行 python src/main.py")
-    with open(config_path, "r", encoding="utf-8") as f:
-        experiment = json.load(f)
-    if experiment.get("data_root") != os.path.abspath(data_root) or experiment.get("test_count") != len(fnames) or experiment.get("test_files") != list(fnames):
-        raise RuntimeError("实验配置与当前数据集不一致，请重新运行 python src/main.py")
+    experiment = load_and_validate_manifest(data_root, test_low, test_high, fnames)
     if data_root == "data/synthetic":
         print("注意: 合成数据仅用于代码验证")
 
@@ -165,9 +168,9 @@ if __name__ == "__main__":
     dirs = ["histogram_eq", "gamma", "gamma_1.5", "gamma_3.0", "clahe", "clahe_4.0", "zerodce", "improved_zerodce"]
     labels = ["直方图均衡化", "Gamma(2.2)", "Gamma(1.5)", "Gamma(3.0)", "CLAHE(2.0)", "CLAHE(4.0)", "Zero-DCE", "改进Zero-DCE"]
     valid_dirs, valid_labels = [], []
-    configured_methods = set(experiment.get("methods", []))
+    configured_methods = experiment.get("methods", {})
     for d, l in zip(dirs, labels):
-        if l not in configured_methods:
+        if d not in configured_methods:
             continue
         full = os.path.join(output_base, d)
         if os.path.isdir(full) and len(list_image_files(full)) > 0:
@@ -182,17 +185,13 @@ if __name__ == "__main__":
                  for d, l in zip(valid_dirs, valid_labels)]
         create_bar_chart(all_r, "results/images/metrics_bar.png")
 
-    # 自动发现所有 seed 目录下的训练历史
-    for m in ["zerodce", "improved_zerodce"]:
-        model_dir = os.path.join("models", m)
-        if not os.path.exists(model_dir):
-            continue
-        for seed_dir in sorted(os.listdir(model_dir)):
-            hist_path = os.path.join(model_dir, seed_dir, "history.json")
-            if os.path.exists(hist_path):
-                out_path = "results/images/{}_{}_curve.png".format(m, seed_dir)
-                create_training_curve(hist_path, out_path)
+    # 只展示本次配置实际使用的模型及其训练历史，不混入其他 seed 的曲线
+    for model_key, model_record in experiment.get("models", {}).items():
+        history_path = os.path.join(os.path.dirname(model_record["checkpoint"]), "history.json")
+        if os.path.isfile(history_path):
+            create_training_curve(history_path, "results/images/{}_seed_{}_curve.png".format(model_key, experiment["seed"]))
 
-    create_ablation_chart(
-        os.path.join("models", "ablation", "seed_42", "results.json"),
-        "results/images/ablation.png")
+    ablation_path = os.path.join("models", "ablation", "seed_{}".format(experiment["seed"]), "results.json")
+    if os.path.isfile(ablation_path):
+        create_ablation_chart(ablation_path, "results/images/ablation.png",
+                              os.path.abspath(data_root), experiment["seed"], fnames)

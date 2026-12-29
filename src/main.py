@@ -36,7 +36,11 @@ def load_model(model, model_path):
     if not isinstance(ckpt, dict) or "model_state_dict" not in ckpt:
         raise ValueError("权重文件格式不正确: {}".format(model_path))
     checkpoint_type = ckpt.get("model_type")
-    expected_type = "zerodce" if model.__class__.__name__ == "ZeroDCE" else "improved_zerodce"
+    model_types = {"ZeroDCE": "zerodce", "ImprovedZeroDCE": "improved_zerodce"}
+    class_name = model.__class__.__name__
+    if class_name not in model_types:
+        raise ValueError("不支持的模型类型: {}".format(class_name))
+    expected_type = model_types[class_name]
     if checkpoint_type is not None and checkpoint_type != expected_type:
         raise ValueError("权重模型类型不匹配: {} != {}".format(checkpoint_type, expected_type))
     model.load_state_dict(ckpt["model_state_dict"])
@@ -82,10 +86,14 @@ def run_dl(model, model_path, name, test_low, output, fnames):
     model.eval()
     out_dir = os.path.join(output, name)
     prepare_output_dir(out_dir)
-    dummy = torch.randn(1, 3, 256, 256).to(device)
+    first_img = cv2.imread(os.path.join(test_low, fnames[0]))
+    if first_img is None:
+        raise RuntimeError("无法读取预热图片: {}".format(fnames[0]))
+    first_rgb = cv2.cvtColor(first_img, cv2.COLOR_BGR2RGB)
+    warmup = torch.from_numpy(first_rgb / 255.0).float().permute(2, 0, 1).unsqueeze(0).to(device)
     with torch.no_grad():
         for _ in range(3):
-            _ = model.enhance(dummy)
+            _ = model.enhance(warmup)
     if device == "cuda":
         torch.cuda.synchronize()
     total_time = 0.0
@@ -158,6 +166,19 @@ def main(data_root=None, seed=42):
             all_results.append(evaluate_folder(
                 enhanced_dir, test_high, name, expected_files=fnames))
     print_results(all_results)
+    config = {
+        "schema_version": 1,
+        "data_root": os.path.abspath(data_root),
+        "seed": seed,
+        "methods": [r["method"] for r in all_results],
+        "test_count": len(fnames),
+        "test_files": list(fnames),
+    }
+    os.makedirs("results", exist_ok=True)
+    with open(os.path.join("results", "experiment_config.json"), "w", encoding="utf-8") as f:
+        import json
+        json.dump(config, f, ensure_ascii=False, indent=2)
+    print("实验配置: results/experiment_config.json")
     print("完成!")
 
 

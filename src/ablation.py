@@ -1,12 +1,13 @@
-# 暗图像增强 - 消融实验（最终版）
-# 修复: Both=正式ImprovedZeroDCE + 独立验证集 + 完整测试指标 + 保存历史
+# 暗图像增强 - 消融实验
+# 修复: 统一超参 + 完整随机种子 + 种子隔离保存 + FLOPs + 推理时间
 
 import os
 import sys
-import time
 import json
-import cv2
+import time
+import random
 import numpy as np
+import cv2
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -14,10 +15,20 @@ from torch.utils.data import DataLoader
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from models import CBAM, MultiScaleDilatedConv, count_parameters
-from dataset import LowLightDataset
+from dataset import _FilteredDataset
 from metrics import calculate_psnr, calculate_ssim
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+
+def set_seed(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
 
 
 def ssim_loss_fn(img1, img2, ws=11):
@@ -32,7 +43,7 @@ def ssim_loss_fn(img1, img2, ws=11):
     return 1 - torch.mean(m)
 
 
-# ---- 4个消融变体，Both严格等于ImprovedZeroDCE ----
+# ---- 4个消融变体 ----
 class AblationBase(nn.Module):
     def __init__(self, n=8):
         super().__init__()
@@ -56,8 +67,7 @@ class AblationBase(nn.Module):
         return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
 
     def enhance(self, x, A=None):
-        if A is None:
-            A = self.forward(x)
+        if A is None: A = self.forward(x)
         out = x
         for a in torch.split(A, 3, dim=1):
             out = out + a * out * (1 - out)
@@ -65,11 +75,9 @@ class AblationBase(nn.Module):
 
 
 class AblationCBAM(AblationBase):
-    # 与正式ImprovedZeroDCE一致: f4位置加CBAM
     def __init__(self, n=8):
         super().__init__(n)
         self.cbam = CBAM(32)
-
     def forward(self, x):
         f1 = self.relu(self.c1(x))
         f2 = self.relu(self.c2(f1))
@@ -82,11 +90,9 @@ class AblationCBAM(AblationBase):
 
 
 class AblationMSDC(AblationBase):
-    # f4位置加MSDC
     def __init__(self, n=8):
         super().__init__(n)
         self.msdc = MultiScaleDilatedConv(32, 32)
-
     def forward(self, x):
         f1 = self.relu(self.c1(x))
         f2 = self.relu(self.c2(f1))
@@ -99,13 +105,12 @@ class AblationMSDC(AblationBase):
 
 
 class AblationBoth(AblationBase):
-    # 严格等于ImprovedZeroDCE: f4+f5位置两次CBAM + f4位置MSDC
+    # 严格等于 ImprovedZeroDCE
     def __init__(self, n=8):
         super().__init__(n)
         self.cbam1 = CBAM(32)
         self.cbam2 = CBAM(32)
         self.msdc = MultiScaleDilatedConv(32, 32)
-
     def forward(self, x):
         f1 = self.relu(self.c1(x))
         f2 = self.relu(self.c2(f1))
@@ -119,16 +124,48 @@ class AblationBoth(AblationBase):
         return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
 
 
-# ---- 训练一个消融变体 ----
-def train_one_ablation(model, name, train_loader, val_loader, epochs=20, lr=1e-4):
-    print('训练: {} (参数量: {:,})'.format(name, count_parameters(model)))
+# ---- FLOPs 估算 ----
+def estimate_flops(model, input_size=(1, 3, 256, 256)):
+    # 基于参数量*特征图尺寸的简化FLOPs估算
+    # 对于Conv2d: FLOPs = 2 * Cin * Cout * K^2 * Hout * Wout
+    total_flops = 0
+    model.eval()
+    hooks = []
+
+    def hook_fn(m, inp, out):
+        nonlocal total_flops
+        if isinstance(m, nn.Conv2d):
+            cin = m.in_channels // m.groups
+            cout = m.out_channels
+            k = m.kernel_size[0]
+            hout, wout = out.shape[2], out.shape[3]
+            flops = 2 * cin * cout * k * k * hout * wout
+            total_flops += flops
+
+    for m in model.modules():
+        if isinstance(m, nn.Conv2d):
+            hooks.append(m.register_forward_hook(hook_fn))
+
+    dummy = torch.randn(input_size).to(next(model.parameters()).device)
+    with torch.no_grad():
+        _ = model(dummy)
+
+    for h in hooks:
+        h.remove()
+
+    return total_flops / 1e6  # MFLOPs
+
+
+# ---- 训练单个消融变体 ----
+def train_one(model, key, name, train_loader, val_loader, epochs, lr, seed, wd):
+    set_seed(seed)
     model = model.to(device)
     l1 = nn.L1Loss()
-    optimizer = optim.Adam(model.parameters(), lr=lr)
+    optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=wd)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
-    best_val = float('inf')
+
+    best_val_psnr = 0
     best_state = None
-    history = {'epoch': [], 'train_loss': [], 'val_loss': []}
 
     for epoch in range(1, epochs + 1):
         model.train()
@@ -145,81 +182,70 @@ def train_one_ablation(model, name, train_loader, val_loader, epochs=20, lr=1e-4
         scheduler.step()
 
         model.eval()
-        val_loss = 0
+        val_loss, val_psnr = 0, 0
         with torch.no_grad():
             for low, high, _ in val_loader:
                 low, high = low.to(device), high.to(device)
                 A = model(low)
                 enhanced = model.enhance(low, A)
                 val_loss += (l1(enhanced, high) + 0.5 * ssim_loss_fn(enhanced, high)).item()
+                for i in range(enhanced.size(0)):
+                    enh = enhanced[i].cpu().permute(1,2,0).numpy()
+                    gt = high[i].cpu().permute(1,2,0).numpy()
+                    eb = cv2.cvtColor(np.clip(enh*255,0,255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+                    gb = cv2.cvtColor(np.clip(gt*255,0,255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+                    val_psnr += calculate_psnr(eb, gb)
 
-        train_loss /= len(train_loader)
         val_loss /= len(val_loader)
-        history['epoch'].append(epoch)
-        history['train_loss'].append(train_loss)
-        history['val_loss'].append(val_loss)
+        val_psnr /= (len(val_loader) * train_loader.batch_size)
 
-        if val_loss < best_val:
-            best_val = val_loss
+        if val_psnr > best_val_psnr:
+            best_val_psnr = val_psnr
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
 
         if epoch % 10 == 0 or epoch == epochs:
-            print('  Epoch {}/{}  train={:.4f}  val={:.4f}'.format(
-                epoch, epochs, train_loss, val_loss))
+            print('  {} epoch {}/{}  val_psnr={:.2f}'.format(key, epoch, epochs, val_psnr))
 
-    # 保存最佳模型
-    os.makedirs('models', exist_ok=True)
-    torch.save(best_state, 'models/ablation_{}.pth'.format(name))
-    with open('models/ablation_{}_history.json'.format(name), 'w') as f:
-        json.dump(history, f)
-
-    print('  {} 完成, best_val={:.4f}'.format(name, best_val))
-    return best_val, best_state
+    model.load_state_dict(best_state)
+    return model
 
 
-# ---- 评估一个消融模型在测试集上的表现 ----
-def evaluate_ablation(model, name, test_low_dir, test_high_dir):
-    model = model.to(device)
+def evaluate_model(model, test_low_dir, test_high_dir):
     model.eval()
-
     psnr_list, ssim_list, times = [], [], []
     with torch.no_grad():
         for fname in os.listdir(test_low_dir):
-            img = cv2.imread(os.path.join(test_low_dir, fname))
             gt_path = os.path.join(test_high_dir, fname)
-            if img is None or not os.path.exists(gt_path):
+            if not os.path.exists(gt_path):
                 continue
+            img = cv2.imread(os.path.join(test_low_dir, fname))
             gt = cv2.imread(gt_path)
+            if img is None or gt is None:
+                continue
             img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-            t = torch.from_numpy(img_rgb / 255.0).float().permute(2, 0, 1).unsqueeze(0).to(device)
+            t = torch.from_numpy(img_rgb/255.0).float().permute(2,0,1).unsqueeze(0).to(device)
 
-            if device == 'cuda':
-                torch.cuda.synchronize()
+            if device == 'cuda': torch.cuda.synchronize()
             t0 = time.time()
             out = model.enhance(t)
-            if device == 'cuda':
-                torch.cuda.synchronize()
+            if device == 'cuda': torch.cuda.synchronize()
             times.append(time.time() - t0)
 
-            out = out.squeeze(0).permute(1, 2, 0).cpu().numpy()
-            out = np.clip(out * 255, 0, 255).astype(np.uint8)
-            out_bgr = cv2.cvtColor(out, cv2.COLOR_RGB2BGR)
-
+            out = out.squeeze(0).permute(1,2,0).cpu().numpy()
+            out_bgr = cv2.cvtColor(np.clip(out*255,0,255).astype(np.uint8), cv2.COLOR_RGB2BGR)
             psnr_list.append(calculate_psnr(out_bgr, gt))
             ssim_list.append(calculate_ssim(out_bgr, gt))
 
     return {
-        'name': name,
+        'psnr': float(np.mean(psnr_list)),
+        'ssim': float(np.mean(ssim_list)),
+        'time_ms': float(np.mean(times) * 1000),
+        'flops': float(estimate_flops(model)),
         'params': count_parameters(model),
-        'psnr': np.mean(psnr_list),
-        'ssim': np.mean(ssim_list),
-        'time_ms': np.mean(times) * 1000,
     }
 
 
-# ---- 主函数 ----
-def run_ablation(data_root='data/synthetic', epochs=20, batch_size=8):
-    # 兼容旧路径
+def run_ablation(data_root='data/synthetic', epochs=20, batch_size=8, lr=1e-4, seed=42):
     if not os.path.exists(os.path.join(data_root, 'train', 'low')):
         data_root = 'data/LOL'
 
@@ -228,18 +254,12 @@ def run_ablation(data_root='data/synthetic', epochs=20, batch_size=8):
     test_low = os.path.join(data_root, 'test', 'low')
     test_high = os.path.join(data_root, 'test', 'high')
 
-    # 创建独立的训练/验证集
     all_files = sorted(set(os.listdir(train_low)) & set(os.listdir(train_high)))
-    import random as _random
-    _random.seed(42)
-    _random.shuffle(all_files)
+    rng = random.Random(seed)
+    rng.shuffle(all_files)
     val_count = max(1, int(len(all_files) * 0.15))
-    val_files = set(all_files[:val_count])
-    train_files = set(all_files[val_count:])
-
-    from dataset import _FilteredDataset
-    train_ds = _FilteredDataset(train_low, train_high, train_files, 256, is_train=True)
-    val_ds = _FilteredDataset(train_low, train_high, val_files, 256, is_train=False)
+    train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), 256, True)
+    val_ds = _FilteredDataset(train_low, train_high, set(all_files[:val_count]), 256, False)
 
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
@@ -248,46 +268,47 @@ def run_ablation(data_root='data/synthetic', epochs=20, batch_size=8):
         (AblationBase(), 'base', '基础Zero-DCE'),
         (AblationCBAM(), 'cbam', '+ CBAM注意力'),
         (AblationMSDC(), 'msdc', '+ 多尺度空洞卷积'),
-        (AblationBoth(), 'both', '+ CBAM + 空洞卷积 (改进版)'),
+        (AblationBoth(), 'both', '+ CBAM + 空洞卷积'),
     ]
 
     print('=' * 60)
-    print('消融实验 ({} epoch, L1+SSIM损失)'.format(epochs))
-    print('训练集: {}  验证集: {}'.format(len(train_ds), len(val_ds)))
+    print('消融实验 (epochs={} lr={} wd=1e-4 seed={})'.format(epochs, lr, seed))
+    print('训练: {}  验证: {}'.format(len(train_ds), len(val_ds)))
     print('=' * 60)
+
+    save_dir = 'models/ablation_seed_{}'.format(seed)
+    os.makedirs(save_dir, exist_ok=True)
 
     all_results = []
     for model_cls, key, label in variants:
-        val_loss, best_state = train_one_ablation(
-            model_cls, key, train_loader, val_loader, epochs)
-        # 加载最佳权重评估测试集
-        model_cls.load_state_dict(best_state)
-        result = evaluate_ablation(model_cls, label, test_low, test_high)
-        result['val_loss'] = val_loss
+        print('')
+        print('--- {} ---'.format(label))
+        model = train_one(model_cls, key, label, train_loader, val_loader,
+                          epochs, lr, seed, 1e-4)
+        result = evaluate_model(model, test_low, test_high)
+        result['name'] = label
+        result['key'] = key
         all_results.append(result)
 
-    # 输出完整对比表
-    print('')
-    print('=' * 70)
-    print('消融实验结果汇总')
-    print('-' * 70)
-    print('{:25s} {:>8s} {:>8s} {:>8s} {:>10s} {:>10s}'.format(
-        '变体', 'PSNR', 'SSIM', '参数量', '推理时间ms', '验证Loss'))
-    print('-' * 70)
-    base_psnr = all_results[0]['psnr']
-    base_ssim = all_results[0]['ssim']
-    for r in all_results:
-        d_psnr = r['psnr'] - base_psnr
-        d_ssim = r['ssim'] - base_ssim
-        print('{:25s} {:7.2f}{:+5.2f} {:7.4f}{:+5.4f} {:>6,}  {:>8.2f}  {:>8.4f}'.format(
-            r['name'], r['psnr'], d_psnr, r['ssim'], d_ssim,
-            r['params'], r['time_ms'], r['val_loss']))
-    print('=' * 70)
+        # 保存
+        torch.save(model.state_dict(), os.path.join(save_dir, '{}.pth'.format(key)))
 
-    # 保存结果
-    with open('models/ablation_results.json', 'w') as f:
+    # 输出
+    print('')
+    print('=' * 80)
+    print('{:25s} {:>8s} {:>8s} {:>8s} {:>10s} {:>10s}'.format(
+        '变体', 'PSNR', 'SSIM', '参数量', 'FLOPs(M)', '推理ms'))
+    print('-' * 80)
+    base_psnr = all_results[0]['psnr']
+    for r in all_results:
+        d = r['psnr'] - base_psnr
+        print('{:25s} {:7.2f}{:+5.2f} {:7.4f} {:>6,}  {:>8.2f}  {:>8.2f}'.format(
+            r['name'], r['psnr'], d, r['ssim'], r['params'], r['flops'], r['time_ms']))
+    print('=' * 80)
+
+    with open(os.path.join(save_dir, 'results.json'), 'w') as f:
         json.dump(all_results, f, indent=2)
-    print('结果已保存: models/ablation_results.json')
+    print('结果: {}'.format(os.path.join(save_dir, 'results.json')))
 
     return all_results
 
@@ -298,5 +319,7 @@ if __name__ == '__main__':
     parser.add_argument('--data_root', type=str, default='data/synthetic')
     parser.add_argument('--epochs', type=int, default=20)
     parser.add_argument('--batch_size', type=int, default=8)
+    parser.add_argument('--lr', type=float, default=1e-4)
+    parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args()
-    run_ablation(args.data_root, args.epochs, args.batch_size)
+    run_ablation(args.data_root, args.epochs, args.batch_size, args.lr, args.seed)

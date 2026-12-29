@@ -295,12 +295,13 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
     rng.shuffle(all_files)
     val_count = max(1, int(len(all_files)*0.15))
     train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), image_size, True)
-    val_ds = _FilteredDataset(train_low, train_high, set(all_files[:val_count]), image_size, False)
+    # 验证集使用原始分辨率，和测试集评价保持一致
+    val_ds = _FilteredDataset(train_low, train_high, set(all_files[:val_count]), None, False)
     train_generator = torch.Generator()
     train_generator.manual_seed(seed + 1)
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True,
                               generator=train_generator)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
+    val_loader = DataLoader(val_ds, batch_size=1, shuffle=False)
 
     variants = [
         (AblationBase, "base", "基础Zero-DCE"),

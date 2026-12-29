@@ -168,7 +168,7 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
     best_state = None
     for epoch in range(1, epochs+1):
         model.train()
-        train_loss = 0.0
+        train_loss, train_samples = 0.0, 0
         for low, high, _ in train_loader:
             low, high = low.to(device), high.to(device)
             optimizer.zero_grad()
@@ -176,7 +176,8 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
             enhanced = model.enhance(low, A)
             loss = l1(enhanced, high) + 0.5*ssim_loss_fn(enhanced, high)
             loss.backward(); optimizer.step()
-            train_loss += loss.item()
+            train_loss += loss.item() * low.size(0)
+            train_samples += low.size(0)
         scheduler.step()
         model.eval()
         val_loss, val_psnr, val_count = 0.0, 0.0, 0
@@ -185,7 +186,9 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
                 low, high = low.to(device), high.to(device)
                 A = model(low)
                 enhanced = model.enhance(low, A)
-                val_loss += (l1(enhanced, high) + 0.5*ssim_loss_fn(enhanced, high)).item() * enhanced.size(0)
+                for i in range(enhanced.size(0)):
+                    sample_loss = l1(enhanced[i:i+1], high[i:i+1]) + 0.5 * ssim_loss_fn(enhanced[i:i+1], high[i:i+1])
+                    val_loss += sample_loss.item()
                 for i in range(enhanced.size(0)):
                     eb = cv2.cvtColor(
                         np.clip(enhanced[i].cpu().permute(1,2,0).numpy()*255,0,255).astype(np.uint8),
@@ -196,7 +199,7 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
                     val_psnr += calculate_psnr(eb, gb)
                     val_count += 1
         if val_count == 0: raise RuntimeError("验证集为空")
-        train_loss /= len(train_loader)
+        train_loss /= max(train_samples, 1)
         val_loss /= val_count
         val_psnr /= val_count
         if val_psnr > best_val_psnr:
@@ -258,11 +261,17 @@ def evaluate_model(model, test_low_dir, test_high_dir):
     if len(psnr_list) == 0:
         raise RuntimeError("评价样本数为0")
 
-    # 使用实际测试图片尺寸统计 FLOPs
+    # 检查测试集尺寸一致后，以统一的实际输入尺寸统计 FLOPs
     sample = cv2.imread(os.path.join(test_low_dir, common[0]))
     if sample is None:
         raise RuntimeError('无法读取测试图片: {}'.format(common[0]))
     H, W = sample.shape[:2]
+    for fname in common[1:]:
+        other = cv2.imread(os.path.join(test_low_dir, fname))
+        if other is None:
+            raise RuntimeError("无法读取测试图片: {}".format(fname))
+        if other.shape[:2] != (H, W):
+            raise ValueError("测试集图片尺寸不一致，无法用单一尺寸报告 FLOPs: {}".format(fname))
     flops = estimate_flops_full(model, (1, 3, H, W))
 
     return {
@@ -270,6 +279,7 @@ def evaluate_model(model, test_low_dir, test_high_dir):
         "ssim": float(np.mean(ssim_list)),
         "time_ms": float(np.mean(times)*1000),
         "flops_estimated": float(flops),
+        "flops_input_size": [H, W],
         "params": count_parameters(model),
     }
 
@@ -296,7 +306,8 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
     all_files = list(all_files)
     rng.shuffle(all_files)
     val_count = max(1, int(len(all_files)*0.15))
-    train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), image_size, True)
+    # 消融实验关闭随机裁剪/翻转/旋转，所有变体使用相同的中心裁剪输入
+    train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), image_size, False)
     # 验证集使用原始分辨率，和测试集评价保持一致
     val_ds = _FilteredDataset(train_low, train_high, set(all_files[:val_count]), None, False)
     train_generator = torch.Generator()

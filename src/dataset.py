@@ -13,6 +13,8 @@ class LowLightDataset(Dataset):
     def __init__(self, low_dir, high_dir, image_size=256, is_train=True):
         self.low_dir = low_dir
         self.high_dir = high_dir
+        if image_size is not None and (not isinstance(image_size, int) or image_size < 11):
+            raise ValueError("image_size 必须是 None 或 >= 11 的整数")
         self.image_size = image_size
         self.is_train = is_train
         self.filenames = check_data_pairing(low_dir, high_dir, min_pairs=1)
@@ -28,18 +30,22 @@ class LowLightDataset(Dataset):
             raise RuntimeError("无法读取配对图像: {}".format(fname))
         low_img = cv2.cvtColor(low_img, cv2.COLOR_BGR2RGB)
         high_img = cv2.cvtColor(high_img, cv2.COLOR_BGR2RGB)
-        low_img, high_img = self._unified_preprocess(low_img, high_img)
+        low_img, high_img = self._unified_preprocess(low_img, high_img, fname)
         if self.is_train:
             low_img, high_img = self._sync_augment(low_img, high_img)
         low_tensor = torch.from_numpy(low_img / 255.0).float().permute(2, 0, 1)
         high_tensor = torch.from_numpy(high_img / 255.0).float().permute(2, 0, 1)
         return low_tensor, high_tensor, fname
 
-    def _unified_preprocess(self, low, high):
+    def _unified_preprocess(self, low, high, fname=""):
         if low.shape[:2] != high.shape[:2]:
-            high = cv2.resize(high, (low.shape[1], low.shape[0]), interpolation=cv2.INTER_LINEAR)
+            raise ValueError(
+                "配对图像尺寸不一致: {} low={} high={}；请先核实配对关系，勿自动拉伸GT".format(
+                    os.path.basename(fname), low.shape[:2], high.shape[:2]))
         h, w = low.shape[:2]
         size = self.image_size
+        if size is None:
+            return low, high
         if h == size and w == size:
             return low, high
         if min(h, w) < size:
@@ -72,6 +78,8 @@ class _FilteredDataset(LowLightDataset):
     def __init__(self, low_dir, high_dir, file_set, image_size, is_train):
         self.low_dir = low_dir
         self.high_dir = high_dir
+        if not isinstance(image_size, int) or image_size < 11:
+            raise ValueError("image_size 必须是 >= 11 的整数")
         self.image_size = image_size
         self.is_train = is_train
         self.filenames = sorted(file_set)
@@ -87,6 +95,8 @@ def create_dataloaders(data_root, batch_size=8, image_size=256,
     test_high = os.path.join(data_root, "test", "high")
     all_files = check_data_pairing(train_low, train_high, min_pairs=2)
     check_data_pairing(test_low, test_high, min_pairs=1)
+    if not 0.0 < val_ratio < 1.0:
+        raise ValueError("val_ratio 必须在0和1之间")
     rng = random.Random(seed)
     rng.shuffle(all_files)
     val_count = max(1, int(len(all_files) * val_ratio))
@@ -95,11 +105,14 @@ def create_dataloaders(data_root, batch_size=8, image_size=256,
     train_files = set(all_files[val_count:])
     val_files = set(all_files[:val_count])
     train_dataset = _FilteredDataset(train_low, train_high, train_files, image_size, True)
-    val_dataset = _FilteredDataset(train_low, train_high, val_files, image_size, False)
-    test_dataset = LowLightDataset(test_low, test_high, image_size, False)
+    val_dataset = _FilteredDataset(train_low, train_high, val_files, None, False)
+    test_dataset = LowLightDataset(test_low, test_high, None, False)
+    generator = torch.Generator()
+    generator.manual_seed(seed)
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True,
-                              num_workers=num_workers, pin_memory=torch.cuda.is_available())
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False,
+                              num_workers=num_workers, pin_memory=torch.cuda.is_available(),
+                              generator=generator)
+    val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False,
                             num_workers=num_workers, pin_memory=torch.cuda.is_available())
     test_loader = DataLoader(test_dataset, batch_size=1, shuffle=False,
                              num_workers=num_workers, pin_memory=torch.cuda.is_available())

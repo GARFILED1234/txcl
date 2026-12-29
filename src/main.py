@@ -21,7 +21,6 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 def find_model_path(model_name, seed=42):
     candidates = [
         os.path.join("models", model_name, "seed_{}".format(seed), "best.pth"),
-        os.path.join("models", "seed_{}".format(seed), "best.pth"),
         os.path.join("models", "{}_best.pth".format(model_name)),
     ]
     for path in candidates:
@@ -34,6 +33,12 @@ def load_model(model, model_path):
     if not model_path or not os.path.exists(model_path):
         raise FileNotFoundError("模型权重不存在: {}".format(model_path))
     ckpt = torch.load(model_path, map_location=device, weights_only=True)
+    if not isinstance(ckpt, dict) or "model_state_dict" not in ckpt:
+        raise ValueError("权重文件格式不正确: {}".format(model_path))
+    checkpoint_type = ckpt.get("model_type")
+    expected_type = "zerodce" if model.__class__.__name__ == "ZeroDCE" else "improved_zerodce"
+    if checkpoint_type is not None and checkpoint_type != expected_type:
+        raise ValueError("权重模型类型不匹配: {} != {}".format(checkpoint_type, expected_type))
     model.load_state_dict(ckpt["model_state_dict"])
     print("  加载: {} (epoch={} PSNR={:.2f})".format(
         model_path, ckpt.get("epoch", "?"), ckpt.get("val_psnr", 0)))
@@ -93,11 +98,11 @@ def run_dl(model, model_path, name, test_low, output, fnames):
             tensor = torch.from_numpy(img_rgb / 255.0).float().permute(2, 0, 1).unsqueeze(0).to(device)
             if device == "cuda":
                 torch.cuda.synchronize()
-            start = time.time()
+            start = time.perf_counter()
             out = model.enhance(tensor)
             if device == "cuda":
                 torch.cuda.synchronize()
-            total_time += time.time() - start
+            total_time += time.perf_counter() - start
             out_np = out.squeeze(0).permute(1, 2, 0).cpu().numpy()
             out_bgr = cv2.cvtColor(
                 np.clip(out_np * 255, 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
@@ -119,18 +124,25 @@ def main(data_root=None, seed=42):
     output = "results/images"
     print("1. 传统方法")
     run_traditional(test_low, output, fnames)
+    generated_methods = {
+        "histogram_eq", "gamma", "gamma_1.5", "gamma_3.0", "clahe", "clahe_4.0"
+    }
     print("2. Zero-DCE")
     path = find_model_path("zerodce", seed)
     if path:
         run_dl(ZeroDCE(), path, "zerodce", test_low, output, fnames)
+        generated_methods.add("zerodce")
     else:
-        print("  跳过: 未找到模型权重")
+        prepare_output_dir(os.path.join(output, "zerodce"))
+        print("  跳过: 未找到模型权重（已清理旧结果）")
     print("3. 改进Zero-DCE")
     path = find_model_path("improved_zerodce", seed)
     if path:
         run_dl(ImprovedZeroDCE(), path, "improved_zerodce", test_low, output, fnames)
+        generated_methods.add("improved_zerodce")
     else:
-        print("  跳过: 未找到模型权重")
+        prepare_output_dir(os.path.join(output, "improved_zerodce"))
+        print("  跳过: 未找到模型权重（已清理旧结果）")
 
     print("4. 评价")
     method_map = {
@@ -142,7 +154,7 @@ def main(data_root=None, seed=42):
     all_results = []
     for directory, name in method_map.items():
         enhanced_dir = os.path.join(output, directory)
-        if os.path.isdir(enhanced_dir):
+        if directory in generated_methods:
             all_results.append(evaluate_folder(
                 enhanced_dir, test_high, name, expected_files=fnames))
     print_results(all_results)

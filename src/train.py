@@ -60,6 +60,10 @@ def validate_full(model, loader, device):
 def train_model(model_type, data_root, epochs=30, batch_size=8,
                 lr=1e-4, image_size=256, val_ratio=0.15, seed=42):
 
+    if epochs < 1 or batch_size < 1 or lr <= 0:
+        raise ValueError("epochs、batch_size必须为正整数，lr必须大于0")
+    if not 0.0 < val_ratio < 1.0:
+        raise ValueError("val_ratio 必须在0和1之间")
     set_seed(seed)
 
     train_low = os.path.join(data_root, "train", "low")
@@ -76,12 +80,16 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     val_files = set(all_files[:val_count])
 
     train_dataset = _FilteredDataset(train_low, train_high, train_files, image_size, True)
-    val_dataset = _FilteredDataset(train_low, train_high, val_files, image_size, False)
+    # 验证集保留原始分辨率，与最终测试评价口径一致
+    val_dataset = _FilteredDataset(train_low, train_high, val_files, None, False)
 
+    train_generator = torch.Generator()
+    train_generator.manual_seed(seed)
     train_loader = DataLoader(train_dataset, batch_size=batch_size,
-                              shuffle=True, num_workers=0, pin_memory=True)
-    val_loader = DataLoader(val_dataset, batch_size=batch_size,
-                            shuffle=False, num_workers=0, pin_memory=True)
+                              shuffle=True, num_workers=0, pin_memory=torch.cuda.is_available(),
+                              generator=train_generator)
+    val_loader = DataLoader(val_dataset, batch_size=1,
+                            shuffle=False, num_workers=0, pin_memory=torch.cuda.is_available())
 
     print("训练: {}  验证: {}  seed: {}".format(len(train_dataset), len(val_dataset), seed))
 
@@ -97,7 +105,7 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     save_dir = os.path.join("models", model_type, "seed_{}".format(seed))
     os.makedirs(save_dir, exist_ok=True)
 
-    best_val_psnr = 0.0
+    best_val_psnr = float("-inf")
     best_epoch = 0
     best_state_dict = None
     history = {"epoch": [], "train_loss": [], "val_loss": [],
@@ -105,7 +113,7 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
 
     for epoch in range(1, epochs + 1):
         model.train()
-        train_loss = 0.0
+        train_loss, train_samples = 0.0, 0
         pbar = tqdm(train_loader, desc="E{}/{}".format(epoch, epochs), leave=False)
         for low, high, _ in pbar:
             low, high = low.to(device), high.to(device)
@@ -115,10 +123,11 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
             loss = l1_loss(enhanced, high) + 0.5 * ssim_loss_fn(enhanced, high)
             loss.backward()
             optimizer.step()
-            train_loss += loss.item()
+            train_loss += loss.item() * low.size(0)
+            train_samples += low.size(0)
             pbar.set_postfix({"loss": "{:.4f}".format(loss.item())})
         scheduler.step()
-        train_loss /= len(train_loader)
+        train_loss /= max(train_samples, 1)
         val_loss, val_psnr, val_ssim = validate_full(model, val_loader, device)
 
         history["epoch"].append(epoch)

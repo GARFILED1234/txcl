@@ -14,6 +14,15 @@ def sha256_file(path, chunk_size=1024 * 1024):
     return digest.hexdigest()
 
 
+def hash_pairs(low_dir, high_dir, filenames):
+    digest = hashlib.sha256()
+    for name in sorted(filenames):
+        digest.update(name.encode("utf-8"))
+        digest.update(sha256_file(os.path.join(low_dir, name)).encode("ascii"))
+        digest.update(sha256_file(os.path.join(high_dir, name)).encode("ascii"))
+    return digest.hexdigest()
+
+
 def build_manifest(data_root, test_low, test_high, test_files, seed,
                    method_dirs, method_labels, model_info, output_root):
     inputs = {}
@@ -88,6 +97,10 @@ def load_and_validate_manifest(data_root, test_low, test_high, test_files,
             raise RuntimeError("模型 {} 的权重文件不存在".format(model_key))
         if sha256_file(checkpoint) != model.get("checkpoint_sha256"):
             raise RuntimeError("模型 {} 的权重文件已变化".format(model_key))
+        history_path = model.get("history_path")
+        if history_path:
+            if not os.path.isfile(history_path) or sha256_file(history_path) != model.get("history_sha256"):
+                raise RuntimeError("模型 {} 的训练历史文件已变化或不存在".format(model_key))
     for directory, info in manifest.get("methods", {}).items():
         folder = os.path.join(output_root, directory)
         expected_files = info.get("files", {})

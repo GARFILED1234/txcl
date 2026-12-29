@@ -12,9 +12,9 @@ from metrics import evaluate_folder, print_results
 
 METHODS = {
     "histogram_eq": "直方图均衡化",
-    "gamma": "Gamma矫正(2.2)",
-    "gamma_1.5": "Gamma矫正(1.5)",
-    "gamma_3.0": "Gamma矫正(3.0)",
+    "gamma": "Gamma(2.2)",
+    "gamma_1.5": "Gamma(1.5)",
+    "gamma_3.0": "Gamma(3.0)",
     "clahe": "CLAHE(2.0)",
     "clahe_4.0": "CLAHE(4.0)",
     "zerodce": "Zero-DCE",

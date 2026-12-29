@@ -48,7 +48,8 @@ python src/train.py --model zerodce --data_root data/LOL --epochs 30
 
 1. pip install -r requirements.txt
 
-2. python src/gen_data.py
+2. python src/gen_data.py --seed 42
+   （每次生成前会清理 data/synthetic 对应 low/high 目录中的旧图片，避免残留文件造成配对数量不一致）
 
 3. python src/train.py --model zerodce --epochs 30
    python src/train.py --model improved_zerodce --epochs 30
@@ -94,4 +95,6 @@ python src/train.py --model zerodce --data_root data/LOL --epochs 30
 
 本项目训练使用的是 L1 + 0.5 * SSIM 监督损失，并未使用原始 Zero-DCE 论文中的空间一致性、曝光控制、颜色恒常性和照明平滑四项非参考损失。因此，实验中的模型应表述为“采用 Zero-DCE 曲线增强结构的监督式网络”，不能表述为严格复现原始 Zero-DCE 训练方法。
 
-消融实验中的 FLOPs 为基于输入尺寸、卷积层和曲线增强运算的估算值，不是完整逐算子 profiler 结果，报告中应明确标注“估算 FLOPs”。
+消融实验中的 FLOPs 仅统计卷积和曲线增强的主要运算，未完整统计注意力池化、激活、拼接等操作，属于近似下界估算，不是完整逐算子 profiler 结果。报告中应明确标注“估算 FLOPs”。
+
+训练集损失按样本数加权平均；消融实验在各变体训练前重置数据加载器随机种子，并对推理进行预热。数据配对尺寸不一致时会报错，不会自动拉伸参考图像。

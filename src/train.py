@@ -30,17 +30,15 @@ def set_seed(seed):
 
 def validate_full(model, loader, device):
     model.eval()
-    l1 = nn.L1Loss(reduction="sum")
+    l1 = nn.L1Loss()
     total_loss, total_psnr, total_ssim, count = 0.0, 0.0, 0.0, 0
     with torch.no_grad():
         for low, high, _ in loader:
             low, high = low.to(device), high.to(device)
             A = model(low)
             enhanced = model.enhance(low, A)
-            # L1 sum + SSIM sum 再除以元素数
-            loss_l1 = l1(enhanced, high) / enhanced.numel()
-            loss_ssim = ssim_loss_fn(enhanced, high)
-            loss = loss_l1 + 0.5 * loss_ssim
+            # 验证 batch_size=1，与训练目标的逐样本损失定义一致
+            loss = l1(enhanced, high) + 0.5 * ssim_loss_fn(enhanced, high)
             total_loss += loss.item() * enhanced.size(0)
             for i in range(enhanced.size(0)):
                 eb = cv2.cvtColor(
@@ -115,6 +113,7 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
                "val_psnr": [], "val_ssim": []}
 
     for epoch in range(1, epochs + 1):
+        train_dataset.set_epoch(epoch)
         model.train()
         train_loss, train_samples = 0.0, 0
         pbar = tqdm(train_loader, desc="E{}/{}".format(epoch, epochs), leave=False)
@@ -154,8 +153,11 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     save_path = os.path.join(save_dir, "best.pth")
     train_config = {
         "data_root": os.path.abspath(data_root), "image_size": image_size,
+        "seed": seed, "augmentation": "deterministic_per_sample_per_epoch",
+        "train_files": sorted(train_files), "val_files": sorted(val_files),
         "loss": "L1(mean) + 0.5*SSIM", "batch_size": batch_size,
         "learning_rate": lr, "epochs": epochs, "val_ratio": val_ratio,
+        "weight_decay": 1e-4, "optimizer": "Adam", "scheduler": "CosineAnnealingLR",
         "train_count": len(train_dataset), "val_count": len(val_dataset),
     }
     torch.save({

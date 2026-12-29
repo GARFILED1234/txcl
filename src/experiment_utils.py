@@ -82,6 +82,12 @@ def load_and_validate_manifest(data_root, test_low, test_high, test_files,
             raise RuntimeError("低光照测试图片已变化: {}".format(name))
         if sha256_file(os.path.join(test_high, name)) != expected["high_sha256"]:
             raise RuntimeError("GT 测试图片已变化: {}".format(name))
+    for model_key, model in manifest.get("models", {}).items():
+        checkpoint = model.get("checkpoint")
+        if not checkpoint or not os.path.isfile(checkpoint):
+            raise RuntimeError("模型 {} 的权重文件不存在".format(model_key))
+        if sha256_file(checkpoint) != model.get("checkpoint_sha256"):
+            raise RuntimeError("模型 {} 的权重文件已变化".format(model_key))
     for directory, info in manifest.get("methods", {}).items():
         folder = os.path.join(output_root, directory)
         expected_files = info.get("files", {})

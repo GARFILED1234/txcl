@@ -103,7 +103,7 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     print('模型: {}  参数: {:,}'.format(model_type, count_parameters(model)))
     print('损失: L1+0.5*SSIM  lr: {}  epochs: {}'.format(lr, epochs))
 
-    if data_root == 'data/synthetic':
+    if data_root == None:
         print('注意: 当前使用合成数据，正式实验请用 --data_root data/LOL')
 
     l1_loss = nn.L1Loss()
@@ -181,7 +181,7 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--model', type=str, default='zerodce',
                    choices=['zerodce', 'improved_zerodce'])
-    p.add_argument('--data_root', type=str, default='data/synthetic')
+    p.add_argument('--data_root', type=str, default=None)
     p.add_argument('--epochs', type=int, default=30)
     p.add_argument('--batch_size', type=int, default=8)
     p.add_argument('--lr', type=float, default=1e-4)

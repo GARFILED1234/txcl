@@ -159,12 +159,12 @@ if __name__ == '__main__':
         create_bar_chart(all_r, 'results/images/metrics_bar.png')
 
     # 训练曲线: 修复--每个模型读自己的history
+    # 自动发现所有可用的训练历史
     for m in ['zerodce', 'improved_zerodce']:
-        hist_path = os.path.join('models', m, 'seed_42', 'history.json')
-        out_path = 'results/images/{}_curve.png'.format(m)
-        create_training_curve(hist_path, out_path)
-
-    # 消融图
-    create_ablation_chart(
-        os.path.join('models', 'ablation', 'seed_42', 'results.json'),
-        'results/images/ablation.png')
+        model_dir = os.path.join('models', m)
+        if not os.path.exists(model_dir): continue
+        for seed_dir in sorted(os.listdir(model_dir)):
+            hist_path = os.path.join(model_dir, seed_dir, 'history.json')
+            if os.path.exists(hist_path):
+                out_path = 'results/images/{}_{}_curve.png'.format(m, seed_dir)
+                create_training_curve(hist_path, out_path)

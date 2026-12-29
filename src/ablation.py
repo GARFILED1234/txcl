@@ -85,25 +85,33 @@ class AblationBoth(AblationBase):
 
 
 def estimate_flops_full(model, input_size=(1,3,256,256)):
-    # 统计完整forward+enhance的FLOPs
+    # 统计完整 forward + enhance 的总FLOPs
+    # 逐元素运算: 每个元素2 FLOPs (1乘法+1加法)
     model.eval()
     total_flops = 0
+    conv_flops = 0
     hooks = []
     def hook_fn(m, inp, out):
-        nonlocal total_flops
+        nonlocal conv_flops
         if isinstance(m, nn.Conv2d):
             cin = m.in_channels // m.groups
             cout = m.out_channels
             k = m.kernel_size[0]
             hout, wout = out.shape[2], out.shape[3]
-            total_flops += 2 * cin * cout * k * k * hout * wout
+            conv_flops += 2 * cin * cout * k * k * hout * wout
     for m in model.modules():
         if isinstance(m, nn.Conv2d):
             hooks.append(m.register_forward_hook(hook_fn))
     dummy = torch.randn(input_size).to(next(model.parameters()).device)
     with torch.no_grad():
-        _ = model.enhance(dummy)  # 完整的forward+enhance
+        _ = model.enhance(dummy)
     for h in hooks: h.remove()
+    # 逐元素运算: enhance中每次迭代: out + alpha * out * (1 - out)
+    # N次迭代 x (1次乘法 + 1次乘加 + 1次减法) x C x H x W
+    B, C, H, W = input_size
+    N = model.n
+    elem_flops = N * 4 * C * H * W  # 4次逐元素运算 x C x H x W
+    total_flops = conv_flops + elem_flops
     return total_flops / 1e6
 
 
@@ -174,7 +182,9 @@ def evaluate_model(model, test_low_dir, test_high_dir):
     only_low = low_set - high_set
     only_high = high_set - low_set
     if only_low or only_high:
-        print('  测试配对警告: low多余{} high多余{}'.format(len(only_low), len(only_high)))
+        raise FileNotFoundError(
+            '测试集文件不匹配! low多余{}个 high多余{}个. 请确保两侧文件完全一致.'.format(
+                len(only_low), len(only_high)))
 
     model.eval()
     psnr_list, ssim_list, times = [], [], []
@@ -210,6 +220,15 @@ def evaluate_model(model, test_low_dir, test_high_dir):
 
 
 def run_ablation(data_root='data/synthetic', epochs=20, batch_size=8, lr=1e-4, seed=42):
+    if data_root is None:
+        import os as _os
+        if _os.path.exists('data/LOL/train/low') and len(_os.listdir('data/LOL/train/low')) > 0:
+            data_root = 'data/LOL'
+        elif _os.path.exists('data/synthetic/train/low') and len(_os.listdir('data/synthetic/train/low')) > 0:
+            data_root = 'data/synthetic'
+        else:
+            print('无训练数据!'); import sys; sys.exit(1)
+    print('数据: {}'.format(data_root))
     if not os.path.exists(os.path.join(data_root, 'train', 'low')):
         data_root = 'data/LOL'
 
@@ -272,7 +291,7 @@ def run_ablation(data_root='data/synthetic', epochs=20, batch_size=8, lr=1e-4, s
 if __name__ == '__main__':
     import argparse
     p = argparse.ArgumentParser()
-    p.add_argument('--data_root', type=str, default='data/synthetic')
+    p.add_argument('--data_root', type=str, default=None)
     p.add_argument('--epochs', type=int, default=20)
     p.add_argument('--batch_size', type=int, default=8)
     p.add_argument('--lr', type=float, default=1e-4)

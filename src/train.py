@@ -93,7 +93,10 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
 
     print("训练: {}  验证: {}  seed: {}".format(len(train_dataset), len(val_dataset), seed))
 
-    ModelClass = ZeroDCE if model_type == "zerodce" else ImprovedZeroDCE
+    model_classes = {"zerodce": ZeroDCE, "improved_zerodce": ImprovedZeroDCE}
+    if model_type not in model_classes:
+        raise ValueError("不支持的模型类型: {}".format(model_type))
+    ModelClass = model_classes[model_type]
     model = ModelClass().to(device)
     print("模型: {}  参数: {:,}".format(model_type, count_parameters(model)))
     print("损失: L1+0.5*SSIM  lr: {}  epochs: {}".format(lr, epochs))
@@ -145,16 +148,26 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
             print("E{}/{}  train={:.4f}  val_loss={:.4f}  val_psnr={:.2f}  val_ssim={:.4f}".format(
                 epoch, epochs, train_loss, val_loss, val_psnr, val_ssim))
 
+    if best_state_dict is None or best_epoch < 1:
+        raise RuntimeError("训练未产生有效的最佳模型权重")
+
     save_path = os.path.join(save_dir, "best.pth")
+    train_config = {
+        "data_root": os.path.abspath(data_root), "image_size": image_size,
+        "loss": "L1(mean) + 0.5*SSIM", "batch_size": batch_size,
+        "learning_rate": lr, "epochs": epochs, "val_ratio": val_ratio,
+        "train_count": len(train_dataset), "val_count": len(val_dataset),
+    }
     torch.save({
         "epoch": best_epoch, "seed": seed, "model_type": model_type,
         "model_state_dict": best_state_dict,
         "val_psnr": best_val_psnr,
         "val_ssim": history["val_ssim"][best_epoch - 1],
+        "config": train_config,
     }, save_path)
     torch.save({
         "epoch": epochs, "seed": seed, "model_type": model_type,
-        "model_state_dict": model.state_dict(),
+        "model_state_dict": model.state_dict(), "config": train_config,
     }, os.path.join(save_dir, "last.pth"))
     with open(os.path.join(save_dir, "history.json"), "w") as f:
         json.dump(history, f)

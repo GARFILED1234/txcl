@@ -13,7 +13,7 @@ from traditional import histogram_equalization, gamma_correction, clahe_enhance
 from models import ZeroDCE, ImprovedZeroDCE, count_parameters
 from metrics import evaluate_folder, print_results
 from common import resolve_data_root, check_data_pairing
-from experiment_utils import sha256_file, build_manifest, save_manifest
+from experiment_utils import sha256_file, hash_pairs, build_manifest, save_manifest
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -51,6 +51,16 @@ def load_model(model, model_path, expected_seed, expected_data_root):
     training_config = ckpt.get("config")
     if not isinstance(training_config, dict) or training_config.get("data_root") != os.path.abspath(expected_data_root):
         raise ValueError("权重缺少训练数据元信息，或训练数据集与当前实验不一致，请重新训练")
+    train_low = os.path.join(expected_data_root, "train", "low")
+    train_high = os.path.join(expected_data_root, "train", "high")
+    train_files = training_config.get("train_files", [])
+    val_files = training_config.get("val_files", [])
+    if not train_files or not val_files:
+        raise ValueError("权重缺少训练/验证文件清单，请重新训练")
+    if hash_pairs(train_low, train_high, train_files) != training_config.get("train_pairs_sha256"):
+        raise ValueError("当前训练集内容与模型训练时不一致，请重新训练")
+    if hash_pairs(train_low, train_high, val_files) != training_config.get("val_pairs_sha256"):
+        raise ValueError("当前验证集内容与模型训练时不一致，请重新训练")
     model.load_state_dict(ckpt["model_state_dict"])
     print("  加载: {} (epoch={} PSNR={:.2f})".format(
         model_path, ckpt.get("epoch", "?"), ckpt.get("val_psnr", 0)))

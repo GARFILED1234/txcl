@@ -47,7 +47,7 @@ def validate_full(model, loader, device):
                 total_psnr += calculate_psnr(eb, gb)
                 total_ssim += calculate_ssim(eb, gb)
                 count += 1
-    return total_loss / len(loader), total_psnr / count, total_ssim / count
+    return total_loss / count, total_psnr / count, total_ssim / count
 
 
 def check_data_pairing(low_dir, high_dir):

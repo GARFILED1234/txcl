@@ -1,5 +1,5 @@
-# 暗图像增强 - 可视化（最终版）
-# 增加: 训练曲线 + 消融结果图
+# 暗图像增强 - 可视化（修复版）
+# 修复2: 训练曲线路径正确带占位符
 
 import os, sys, cv2, numpy as np, json
 import matplotlib
@@ -14,9 +14,7 @@ def create_comparison_figure(low_path, enhanced_dirs, labels, output_path):
     n = len(enhanced_dirs) + 2
     fig, axes = plt.subplots(1, n, figsize=(3.5 * n, 4))
     low = cv2.cvtColor(cv2.imread(low_path), cv2.COLOR_BGR2RGB)
-    axes[0].imshow(low)
-    axes[0].set_title('暗光原图', fontsize=10)
-    axes[0].axis('off')
+    axes[0].imshow(low); axes[0].set_title('暗光原图', fontsize=10); axes[0].axis('off')
     gt_path = low_path.replace('low', 'high')
     if os.path.exists(gt_path):
         axes[1].imshow(cv2.cvtColor(cv2.imread(gt_path), cv2.COLOR_BGR2RGB))
@@ -27,11 +25,9 @@ def create_comparison_figure(low_path, enhanced_dirs, labels, output_path):
         p = os.path.join(d, fname)
         if os.path.exists(p):
             axes[i + 2].imshow(cv2.cvtColor(cv2.imread(p), cv2.COLOR_BGR2RGB))
-        axes[i + 2].set_title(label, fontsize=10)
-        axes[i + 2].axis('off')
+        axes[i + 2].set_title(label, fontsize=10); axes[i + 2].axis('off')
     plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close()
+    plt.savefig(output_path, dpi=150, bbox_inches='tight'); plt.close()
     print('对比图: {}'.format(output_path))
 
 
@@ -55,17 +51,17 @@ def create_bar_chart(all_results, output_path):
                 ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.01,
                         '{:.3f}'.format(val), ha='center', va='bottom', fontsize=6)
         ax.set_title(title, fontsize=11)
-    # 隐藏多余子图
     axes[1, 2].axis('off')
     plt.suptitle('暗图像增强方法评价指标对比', fontsize=14, fontweight='bold')
     plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close()
+    plt.savefig(output_path, dpi=150, bbox_inches='tight'); plt.close()
     print('柱状图: {}'.format(output_path))
 
 
 def create_training_curve(history_path, output_path):
-    if not os.path.exists(history_path): return
+    if not os.path.exists(history_path):
+        print('  跳过(无历史): {}'.format(history_path))
+        return
     with open(history_path, 'r') as f:
         h = json.load(f)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
@@ -84,31 +80,28 @@ def create_training_curve(history_path, output_path):
         lines2, labels2 = ax2b.get_legend_handles_labels()
         ax2.legend(lines1 + lines2, labels1 + labels2, loc='lower right')
     plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close()
+    plt.savefig(output_path, dpi=150, bbox_inches='tight'); plt.close()
     print('训练曲线: {}'.format(output_path))
 
 
 def create_ablation_chart(results_path, output_path):
-    if not os.path.exists(results_path): return
+    if not os.path.exists(results_path):
+        print('  跳过(无消融结果): {}'.format(results_path))
+        return
     with open(results_path, 'r') as f:
         results = json.load(f)
     names = [r['name'] for r in results]
     fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    # PSNR
     psnr_vals = [r['psnr'] for r in results]
     axes[0].bar(names, psnr_vals, color=['#9E9E9E', '#4CAF50', '#2196F3', '#FF9800'])
     for i, v in enumerate(psnr_vals):
         axes[0].text(i, v + 0.1, '{:.2f}'.format(v), ha='center', fontsize=9)
     axes[0].set_title('PSNR (dB)')
-    axes[0].set_ylabel('PSNR')
-    # SSIM
     ssim_vals = [r['ssim'] for r in results]
     axes[1].bar(names, ssim_vals, color=['#9E9E9E', '#4CAF50', '#2196F3', '#FF9800'])
     for i, v in enumerate(ssim_vals):
         axes[1].text(i, v + 0.005, '{:.4f}'.format(v), ha='center', fontsize=9)
     axes[1].set_title('SSIM')
-    # 参数量+时间
     params = [r['params'] for r in results]
     times = [r['time_ms'] for r in results]
     x = range(len(names))
@@ -124,23 +117,29 @@ def create_ablation_chart(results_path, output_path):
     axes[2].legend(lines1 + lines2, labels1 + labels2, loc='upper right', fontsize=7)
     plt.suptitle('消融实验结果', fontsize=14, fontweight='bold')
     plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close()
+    plt.savefig(output_path, dpi=150, bbox_inches='tight'); plt.close()
     print('消融图: {}'.format(output_path))
+
+
+def select_data_root():
+    if os.path.exists("data/LOL/test/low") and len(os.listdir("data/LOL/test/low")) > 0:
+        print("使用: data/LOL")
+        return "data/LOL"
+    if os.path.exists("data/synthetic/test/low") and len(os.listdir("data/synthetic/test/low")) > 0:
+        print("使用: data/synthetic (合成数据)")
+        return "data/synthetic"
+    return None
 
 
 if __name__ == '__main__':
     os.makedirs('results/images', exist_ok=True)
 
-    # 自动检测数据路径
-    test_low = None; test_high = None
-    for dr in ['data/synthetic', 'data/LOL']:
-        tl = os.path.join(dr, 'test', 'low')
-        if os.path.exists(tl) and len(os.listdir(tl)) > 0:
-            test_low = tl; test_high = os.path.join(dr, 'test', 'high'); break
+    data_root = select_data_root()
+    if data_root is None:
+        print('无测试数据! python src/gen_data.py'); exit(1)
 
-    if test_low is None:
-        print('无测试数据! 运行: python src/gen_data.py'); exit(1)
+    test_low = os.path.join(data_root, 'test', 'low')
+    test_high = os.path.join(data_root, 'test', 'high')
 
     output_base = 'results/images'
     dirs = ['histogram_eq', 'gamma', 'clahe', 'zerodce', 'improved_zerodce']
@@ -159,11 +158,13 @@ if __name__ == '__main__':
         all_r = [evaluate_folder(d, test_high, l) for d, l in zip(valid_dirs, valid_labels)]
         create_bar_chart(all_r, 'results/images/metrics_bar.png')
 
-    # 训练曲线
+    # 训练曲线: 修复--每个模型读自己的history
     for m in ['zerodce', 'improved_zerodce']:
-        create_training_curve('models/zerodce/seed_42/history.json'.format(m),
-                              'results/images/{}_curve.png'.format(m))
+        hist_path = os.path.join('models', m, 'seed_42', 'history.json')
+        out_path = 'results/images/{}_curve.png'.format(m)
+        create_training_curve(hist_path, out_path)
 
     # 消融图
-    create_ablation_chart('models/ablation/seed_42/results.json',
-                          'results/images/ablation.png')
+    create_ablation_chart(
+        os.path.join('models', 'ablation', 'seed_42', 'results.json'),
+        'results/images/ablation.png')

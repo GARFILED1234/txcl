@@ -1,4 +1,5 @@
-# 暗图像增强 - 主运行脚本
+# 暗图像增强 - 主运行脚本（修复版）
+# 修复1: 默认使用LOL，不存在才回退synthetic，并明确提示
 
 import os, sys, time, cv2, numpy as np, torch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -80,24 +81,42 @@ def run_dl(model, model_path, name, test_low, output):
         count_parameters(model), total_time/n if n else 0))
 
 
+def select_data_root():
+    # 优先真实LOL，不存在才回退合成数据
+    if os.path.exists("data/LOL/test/low") and len(os.listdir("data/LOL/test/low")) > 0:
+        print("使用数据集: data/LOL (真实LOL)")
+        return "data/LOL"
+    if os.path.exists("data/synthetic/test/low") and len(os.listdir("data/synthetic/test/low")) > 0:
+        print("使用数据集: data/synthetic (合成数据)")
+        print("注意: 合成数据仅用于代码验证，正式实验请使用真实LOL数据集")
+        return "data/synthetic"
+    return None
+
+
 def main():
-    data_root = "data/synthetic"
-    if not os.path.exists(os.path.join(data_root, "test", "low")):
-        data_root = "data/LOL"
+    data_root = select_data_root()
+    if data_root is None:
+        print("错误: 无测试数据!")
+        print("  合成数据: python src/gen_data.py")
+        print("  真实LOL: 下载后放到 data/LOL/ 目录")
+        return
+
     test_low = os.path.join(data_root, "test", "low")
     test_high = os.path.join(data_root, "test", "high")
-    if not os.path.exists(test_low) or len(os.listdir(test_low)) == 0:
-        print("无测试数据! python src/gen_data.py"); return
 
     output = "results/images"
     print("1. 传统方法")
     run_traditional(test_low, output)
+
     print("2. Zero-DCE")
     p = find_model_path("zerodce")
     if p: run_dl(ZeroDCE(), p, "zerodce", test_low, output)
+    else: print("  跳过: 未找到模型权重")
+
     print("3. 改进Zero-DCE")
     p = find_model_path("improved_zerodce")
     if p: run_dl(ImprovedZeroDCE(), p, "improved_zerodce", test_low, output)
+    else: print("  跳过: 未找到模型权重")
 
     print("4. 评价")
     method_map = {

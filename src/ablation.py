@@ -154,7 +154,7 @@ def train_one(model, key, name, train_loader, val_loader, epochs, lr, seed, wd):
                     gb = cv2.cvtColor(np.clip(gt*255,0,255).astype(np.uint8), cv2.COLOR_RGB2BGR)
                     val_psnr += calculate_psnr(eb, gb)
                     val_count += 1
-        val_loss /= len(val_loader)
+        val_loss /= val_count  # 按实际图片数加权，不受batch_size影响
         val_psnr /= val_count  # 用实际样本数，不是batch_size
         if val_psnr > best_val_psnr:
             best_val_psnr = val_psnr
@@ -166,15 +166,24 @@ def train_one(model, key, name, train_loader, val_loader, epochs, lr, seed, wd):
 
 
 def evaluate_model(model, test_low_dir, test_high_dir):
+    low_set = set(os.listdir(test_low_dir))
+    high_set = set(os.listdir(test_high_dir))
+    common = sorted(low_set & high_set)
+    if len(common) == 0:
+        raise FileNotFoundError('测试集无配对: {} <-> {}'.format(test_low_dir, test_high_dir))
+    only_low = low_set - high_set
+    only_high = high_set - low_set
+    if only_low or only_high:
+        print('  测试配对警告: low多余{} high多余{}'.format(len(only_low), len(only_high)))
+
     model.eval()
     psnr_list, ssim_list, times = [], [], []
     with torch.no_grad():
-        for fname in os.listdir(test_low_dir):
-            gt_path = os.path.join(test_high_dir, fname)
-            if not os.path.exists(gt_path): continue
+        for fname in common:
             img = cv2.imread(os.path.join(test_low_dir, fname))
-            gt = cv2.imread(gt_path)
-            if img is None or gt is None: continue
+            gt = cv2.imread(os.path.join(test_high_dir, fname))
+            if img is None or gt is None:
+                raise RuntimeError('无法读取: {}'.format(fname))
             img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
             t = torch.from_numpy(img_rgb/255.0).float().permute(2,0,1).unsqueeze(0).to(device)
             if device == 'cuda': torch.cuda.synchronize()
@@ -182,9 +191,15 @@ def evaluate_model(model, test_low_dir, test_high_dir):
             out = model.enhance(t)
             if device == 'cuda': torch.cuda.synchronize()
             times.append(time.time() - t0)
-            out_bgr = cv2.cvtColor(np.clip(out.squeeze(0).permute(1,2,0).cpu().numpy()*255,0,255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+            out_bgr = cv2.cvtColor(
+                np.clip(out.squeeze(0).permute(1,2,0).cpu().numpy()*255,0,255).astype(np.uint8),
+                cv2.COLOR_RGB2BGR)
             psnr_list.append(calculate_psnr(out_bgr, gt))
             ssim_list.append(calculate_ssim(out_bgr, gt))
+
+    if len(psnr_list) == 0:
+        raise RuntimeError('评价失败: 0个有效样本')
+
     return {
         'psnr': float(np.mean(psnr_list)),
         'ssim': float(np.mean(ssim_list)),

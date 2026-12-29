@@ -38,21 +38,28 @@ def check_test_pairing(low_dir, high_dir):
     return sorted(common)
 
 
+def read_image_checked(path):
+    img = cv2.imread(path)
+    if img is None:
+        raise RuntimeError('无法读取图片: {}'.format(path))
+    return img
+
+
 def create_comparison_figure(low_path, enhanced_dirs, labels, output_path):
     n = len(enhanced_dirs) + 2
     fig, axes = plt.subplots(1, n, figsize=(3.5 * n, 4))
-    low = cv2.cvtColor(cv2.imread(low_path), cv2.COLOR_BGR2RGB)
+    low = cv2.cvtColor(read_image_checked(low_path), cv2.COLOR_BGR2RGB)
     axes[0].imshow(low); axes[0].set_title("暗光原图", fontsize=10); axes[0].axis("off")
     gt_path = low_path.replace("low", "high")
     if os.path.exists(gt_path):
-        axes[1].imshow(cv2.cvtColor(cv2.imread(gt_path), cv2.COLOR_BGR2RGB))
+        axes[1].imshow(cv2.cvtColor(read_image_checked(gt_path), cv2.COLOR_BGR2RGB))
         axes[1].set_title("参考图像(GT)", fontsize=10)
     axes[1].axis("off")
     fname = os.path.basename(low_path)
     for i, (d, label) in enumerate(zip(enhanced_dirs, labels)):
         p = os.path.join(d, fname)
         if os.path.exists(p):
-            axes[i + 2].imshow(cv2.cvtColor(cv2.imread(p), cv2.COLOR_BGR2RGB))
+            axes[i + 2].imshow(cv2.cvtColor(read_image_checked(p), cv2.COLOR_BGR2RGB))
         axes[i + 2].set_title(label, fontsize=10); axes[i + 2].axis("off")
     plt.tight_layout()
     plt.savefig(output_path, dpi=150, bbox_inches="tight"); plt.close()

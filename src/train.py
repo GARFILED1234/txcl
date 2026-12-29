@@ -10,6 +10,7 @@ from models import ZeroDCE, ImprovedZeroDCE, count_parameters
 from losses import ssim_loss_fn
 from dataset import _FilteredDataset
 from metrics import calculate_psnr, calculate_ssim
+from common import list_image_files, resolve_data_root, check_data_pairing
 import cv2
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -25,43 +26,6 @@ def set_seed(seed):
         torch.cuda.manual_seed_all(seed)
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
-
-
-def list_image_files(directory):
-    return sorted(f for f in os.listdir(directory)
-                  if os.path.splitext(f)[1].lower() in IMG_EXTS)
-
-
-def check_data_pairing(low_dir, high_dir):
-    low_set = set(list_image_files(low_dir))
-    high_set = set(list_image_files(high_dir))
-    common = low_set & high_set
-    only_low = low_set - high_set
-    only_high = high_set - low_set
-    if only_low:
-        raise FileNotFoundError(
-            "低光目录多余文件({}个): {} ... {}".format(
-                len(only_low), list(only_low)[:3], low_dir))
-    if only_high:
-        raise FileNotFoundError(
-            "正常光目录多余文件({}个): {} ... {}".format(
-                len(only_high), list(only_high)[:3], high_dir))
-    if len(common) == 0:
-        raise FileNotFoundError(
-            "无配对文件: {} <-> {}".format(low_dir, high_dir))
-    return common
-
-
-def resolve_data_root(data_root):
-    if data_root is not None:
-        return data_root
-    for d in ["data/LOL", "data/synthetic"]:
-        p = os.path.join(d, "train", "low")
-        if os.path.exists(p) and len(list_image_files(p)) > 0:
-            return d
-    raise FileNotFoundError(
-        "无训练数据! 请运行 python src/gen_data.py 生成合成数据, "
-        "或下载真实LOL数据集到 data/LOL/")
 
 
 def validate_full(model, loader, device):
@@ -100,11 +64,12 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
 
     train_low = os.path.join(data_root, "train", "low")
     train_high = os.path.join(data_root, "train", "high")
-    all_files = check_data_pairing(train_low, train_high)
+    all_files = check_data_pairing(train_low, train_high, min_pairs=2)
     if len(all_files) < 2:
         raise ValueError("训练数据不足: 至少需要2对图像 (当前{}对)".format(len(all_files)))
 
     rng = random.Random(seed)
+    all_files = list(all_files)
     rng.shuffle(all_files)
     val_count = max(1, int(len(all_files) * val_ratio))
     train_files = set(all_files[val_count:])
@@ -206,7 +171,7 @@ if __name__ == "__main__":
     p.add_argument("--repeat", type=int, default=1)
     args = p.parse_args()
 
-    args.data_root = resolve_data_root(args.data_root)
+    args.data_root = resolve_data_root(args.data_root, "train")
     print("数据: {}".format(args.data_root))
     if args.data_root == "data/synthetic":
         print("注意: 合成数据仅用于代码验证")

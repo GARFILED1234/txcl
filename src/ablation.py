@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from models import CBAM, MultiScaleDilatedConv, count_parameters
 from dataset import _FilteredDataset
 from metrics import calculate_psnr, calculate_ssim
+from common import list_image_files, resolve_data_root, check_data_pairing
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
@@ -23,11 +24,6 @@ def set_seed(seed):
         torch.backends.cudnn.benchmark = False
 
 
-def list_image_files(directory):
-    return sorted(f for f in os.listdir(directory)
-                  if os.path.splitext(f)[1].lower() in IMG_EXTS)
-
-
 def ssim_loss_fn(img1, img2, ws=11):
     C1, C2 = 0.01**2, 0.03**2
     k = torch.ones(3,1,ws,ws).to(img1.device)/(ws*ws)
@@ -40,80 +36,88 @@ def ssim_loss_fn(img1, img2, ws=11):
     return 1-torch.mean(m)
 
 
-def resolve_data_root(data_root):
-    if data_root is not None:
-        return data_root
-    for d in ["data/LOL", "data/synthetic"]:
-        p = os.path.join(d, "train", "low")
-        if os.path.exists(p) and len(list_image_files(p)) > 0:
-            return d
-    raise FileNotFoundError("无训练数据! python src/gen_data.py")
-
-
-def check_data_pairing(low_dir, high_dir):
-    low_set = set(list_image_files(low_dir))
-    high_set = set(list_image_files(high_dir))
-    common = low_set & high_set
-    only_low = low_set - high_set
-    only_high = high_set - low_set
-    if only_low:
-        raise FileNotFoundError("低光多余({}个): {} ...".format(len(only_low), list(only_low)[:3]))
-    if only_high:
-        raise FileNotFoundError("正常光多余({}个): {} ...".format(len(only_high), list(only_high)[:3]))
-    if len(common) == 0:
-        raise FileNotFoundError("无配对: {} <-> {}".format(low_dir, high_dir))
-    return common
-
-
 # ---- 4个消融变体 ----
 class AblationBase(nn.Module):
     def __init__(self, n=8):
-        super().__init__(); self.n = n
-        self.c1=nn.Conv2d(3,32,3,padding=1); self.c2=nn.Conv2d(32,32,3,padding=1)
-        self.c3=nn.Conv2d(32,32,3,padding=1); self.c4=nn.Conv2d(32,32,3,padding=1)
-        self.c5=nn.Conv2d(64,32,3,padding=1); self.c6=nn.Conv2d(64,32,3,padding=1)
-        self.c7=nn.Conv2d(64,3*n,3,padding=1); self.relu=nn.ReLU(inplace=True)
-    def forward(self,x):
-        f1=self.relu(self.c1(x)); f2=self.relu(self.c2(f1))
-        f3=self.relu(self.c3(f2)); f4=self.relu(self.c4(f3))
-        f5=self.relu(self.c5(torch.cat([f3,f4],1)))
-        f6=self.relu(self.c6(torch.cat([f2,f5],1)))
-        return torch.tanh(self.c7(torch.cat([f1,f6],1)))
-    def enhance(self,x,A=None):
-        if A is None: A=self.forward(x)
-        out=x
-        for a in torch.split(A,3,dim=1): out=out+a*out*(1-out)
+        super().__init__()
+        self.n = n
+        self.c1 = nn.Conv2d(3, 32, 3, padding=1)
+        self.c2 = nn.Conv2d(32, 32, 3, padding=1)
+        self.c3 = nn.Conv2d(32, 32, 3, padding=1)
+        self.c4 = nn.Conv2d(32, 32, 3, padding=1)
+        self.c5 = nn.Conv2d(64, 32, 3, padding=1)
+        self.c6 = nn.Conv2d(64, 32, 3, padding=1)
+        self.c7 = nn.Conv2d(64, 3 * n, 3, padding=1)
+        self.relu = nn.ReLU(inplace=True)
+
+    def forward(self, x):
+        f1 = self.relu(self.c1(x))
+        f2 = self.relu(self.c2(f1))
+        f3 = self.relu(self.c3(f2))
+        f4 = self.relu(self.c4(f3))
+        f5 = self.relu(self.c5(torch.cat([f3, f4], 1)))
+        f6 = self.relu(self.c6(torch.cat([f2, f5], 1)))
+        return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
+
+    def enhance(self, x, A=None):
+        if A is None:
+            A = self.forward(x)
+        out = x
+        for a in torch.split(A, 3, dim=1):
+            out = out + a * out * (1 - out)
         return out
 
+
 class AblationCBAM(AblationBase):
-    def __init__(self,n=8): super().__init__(n); self.cbam=CBAM(32)
-    def forward(self,x):
-        f1=self.relu(self.c1(x)); f2=self.relu(self.c2(f1))
-        f3=self.relu(self.c3(f2)); f4=self.relu(self.c4(f3)); f4=self.cbam(f4)
-        f5=self.relu(self.c5(torch.cat([f3,f4],1)))
-        f6=self.relu(self.c6(torch.cat([f2,f5],1)))
-        return torch.tanh(self.c7(torch.cat([f1,f6],1)))
+    def __init__(self, n=8):
+        super().__init__(n)
+        self.cbam = CBAM(32)
+
+    def forward(self, x):
+        f1 = self.relu(self.c1(x))
+        f2 = self.relu(self.c2(f1))
+        f3 = self.relu(self.c3(f2))
+        f4 = self.relu(self.c4(f3))
+        f4 = self.cbam(f4)
+        f5 = self.relu(self.c5(torch.cat([f3, f4], 1)))
+        f6 = self.relu(self.c6(torch.cat([f2, f5], 1)))
+        return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
+
 
 class AblationMSDC(AblationBase):
-    def __init__(self,n=8): super().__init__(n); self.msdc=MultiScaleDilatedConv(32,32)
-    def forward(self,x):
-        f1=self.relu(self.c1(x)); f2=self.relu(self.c2(f1))
-        f3=self.relu(self.c3(f2)); f4=self.relu(self.c4(f3)); f4=self.msdc(f4)
-        f5=self.relu(self.c5(torch.cat([f3,f4],1)))
-        f6=self.relu(self.c6(torch.cat([f2,f5],1)))
-        return torch.tanh(self.c7(torch.cat([f1,f6],1)))
+    def __init__(self, n=8):
+        super().__init__(n)
+        self.msdc = MultiScaleDilatedConv(32, 32)
+
+    def forward(self, x):
+        f1 = self.relu(self.c1(x))
+        f2 = self.relu(self.c2(f1))
+        f3 = self.relu(self.c3(f2))
+        f4 = self.relu(self.c4(f3))
+        f4 = self.msdc(f4)
+        f5 = self.relu(self.c5(torch.cat([f3, f4], 1)))
+        f6 = self.relu(self.c6(torch.cat([f2, f5], 1)))
+        return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
+
 
 class AblationBoth(AblationBase):
-    def __init__(self,n=8):
-        super().__init__(n); self.cbam1=CBAM(32); self.cbam2=CBAM(32)
-        self.msdc=MultiScaleDilatedConv(32,32)
-    def forward(self,x):
-        f1=self.relu(self.c1(x)); f2=self.relu(self.c2(f1))
-        f3=self.relu(self.c3(f2)); f4=self.relu(self.c4(f3))
-        f4=self.cbam1(f4); f4=self.msdc(f4)
-        f5=self.relu(self.c5(torch.cat([f3,f4],1))); f5=self.cbam2(f5)
-        f6=self.relu(self.c6(torch.cat([f2,f5],1)))
-        return torch.tanh(self.c7(torch.cat([f1,f6],1)))
+    def __init__(self, n=8):
+        super().__init__(n)
+        self.cbam1 = CBAM(32)
+        self.cbam2 = CBAM(32)
+        self.msdc = MultiScaleDilatedConv(32, 32)
+
+    def forward(self, x):
+        f1 = self.relu(self.c1(x))
+        f2 = self.relu(self.c2(f1))
+        f3 = self.relu(self.c3(f2))
+        f4 = self.relu(self.c4(f3))
+        f4 = self.cbam1(f4)
+        f4 = self.msdc(f4)
+        f5 = self.relu(self.c5(torch.cat([f3, f4], 1)))
+        f5 = self.cbam2(f5)
+        f6 = self.relu(self.c6(torch.cat([f2, f5], 1)))
+        return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
 
 
 def estimate_flops_full(model, input_size=(1,3,256,256)):
@@ -136,7 +140,10 @@ def estimate_flops_full(model, input_size=(1,3,256,256)):
         out = model.enhance(dummy)
     for h in hooks: h.remove()
     B, C, H, W = out.shape
-    elem_flops = model.n * 4 * C * H * W
+    iterations = getattr(model, 'n', getattr(model, 'curve_iterations', None))
+    if iterations is None:
+        raise AttributeError('模型缺少曲线迭代次数属性')
+    elem_flops = iterations * 4 * C * H * W
     return (conv_flops + elem_flops) / 1e6
 
 
@@ -190,7 +197,7 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
     return model
 
 
-def evaluate_model(model, test_low_dir, test_high_dir, image_size):
+def evaluate_model(model, test_low_dir, test_high_dir):
     low_set = set(list_image_files(test_low_dir))
     high_set = set(list_image_files(test_high_dir))
     common = sorted(low_set & high_set)
@@ -226,7 +233,11 @@ def evaluate_model(model, test_low_dir, test_high_dir, image_size):
     if len(psnr_list) == 0:
         raise RuntimeError("评价样本数为0")
 
-    H, W = image_size, image_size
+    # 使用实际测试图片尺寸统计 FLOPs
+    sample = cv2.imread(os.path.join(test_low_dir, common[0]))
+    if sample is None:
+        raise RuntimeError('无法读取测试图片: {}'.format(common[0]))
+    H, W = sample.shape[:2]
     flops = estimate_flops_full(model, (1, 3, H, W))
 
     return {
@@ -239,7 +250,7 @@ def evaluate_model(model, test_low_dir, test_high_dir, image_size):
 
 
 def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, image_size=256):
-    data_root = resolve_data_root(data_root)
+    data_root = resolve_data_root(data_root, "train")
     print("数据: {}".format(data_root))
     if data_root == "data/synthetic":
         print("注意: 合成数据仅用于代码验证")
@@ -249,12 +260,13 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
     test_low = os.path.join(data_root, "test", "low")
     test_high = os.path.join(data_root, "test", "high")
 
-    all_files = check_data_pairing(train_low, train_high)
+    all_files = check_data_pairing(train_low, train_high, min_pairs=2)
     if len(all_files) < 2:
         raise ValueError("训练数据不足: 至少2对")
-    _ = check_data_pairing(test_low, test_high)  # 测试集也严格检查
+    _ = check_data_pairing(test_low, test_high, min_pairs=1)  # 测试集也严格检查
 
     rng = random.Random(seed)
+    all_files = list(all_files)
     rng.shuffle(all_files)
     val_count = max(1, int(len(all_files)*0.15))
     train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), image_size, True)
@@ -280,7 +292,7 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
     for model_cls, key, label in variants:
         print("--- {} ---".format(label))
         model = train_one(model_cls, key, label, train_loader, val_loader, epochs, lr, seed, 1e-4)
-        result = evaluate_model(model, test_low, test_high, image_size)
+        result = evaluate_model(model, test_low, test_high)
         result["name"] = label; result["key"] = key
         all_results.append(result)
         torch.save(model.state_dict(), os.path.join(save_dir, "{}.pth".format(key)))

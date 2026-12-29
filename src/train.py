@@ -78,7 +78,7 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     train_files = set(all_files[val_count:])
     val_files = set(all_files[:val_count])
 
-    train_dataset = _FilteredDataset(train_low, train_high, train_files, image_size, True)
+    train_dataset = _FilteredDataset(train_low, train_high, train_files, image_size, True, seed)
     # 验证集保留原始分辨率，与最终测试评价口径一致
     val_dataset = _FilteredDataset(train_low, train_high, val_files, None, False)
 

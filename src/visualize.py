@@ -158,7 +158,7 @@ if __name__ == "__main__":
     valid_dirs, valid_labels = [], []
     for d, l in zip(dirs, labels):
         full = os.path.join(output_base, d)
-        if os.path.exists(full):
+        if os.path.isdir(full) and len(list_image_files(full)) > 0:
             valid_dirs.append(full); valid_labels.append(l)
 
     if valid_dirs:

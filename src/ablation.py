@@ -167,6 +167,7 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
     best_val_psnr = float("-inf")
     best_state = None
     for epoch in range(1, epochs+1):
+        train_loader.dataset.set_epoch(epoch)
         model.train()
         train_loss, train_samples = 0.0, 0
         for low, high, _ in train_loader:
@@ -261,25 +262,25 @@ def evaluate_model(model, test_low_dir, test_high_dir):
     if len(psnr_list) == 0:
         raise RuntimeError("评价样本数为0")
 
-    # 检查测试集尺寸一致后，以统一的实际输入尺寸统计 FLOPs
-    sample = cv2.imread(os.path.join(test_low_dir, common[0]))
-    if sample is None:
-        raise RuntimeError('无法读取测试图片: {}'.format(common[0]))
-    H, W = sample.shape[:2]
-    for fname in common[1:]:
-        other = cv2.imread(os.path.join(test_low_dir, fname))
-        if other is None:
+    # 按每张测试图像的真实尺寸估算 FLOPs，再按图片数加权平均
+    shape_counts = {}
+    for fname in common:
+        image = cv2.imread(os.path.join(test_low_dir, fname))
+        if image is None:
             raise RuntimeError("无法读取测试图片: {}".format(fname))
-        if other.shape[:2] != (H, W):
-            raise ValueError("测试集图片尺寸不一致，无法用单一尺寸报告 FLOPs: {}".format(fname))
-    flops = estimate_flops_full(model, (1, 3, H, W))
+        shape = tuple(image.shape[:2])
+        shape_counts[shape] = shape_counts.get(shape, 0) + 1
+    flops_by_shape = {shape: estimate_flops_full(model, (1, 3, shape[0], shape[1]))
+                      for shape in shape_counts}
+    flops = sum(flops_by_shape[s] * n for s, n in shape_counts.items()) / len(common)
 
     return {
         "psnr": float(np.mean(psnr_list)),
         "ssim": float(np.mean(ssim_list)),
         "time_ms": float(np.mean(times)*1000),
         "flops_estimated": float(flops),
-        "flops_input_size": [H, W],
+        "flops_input_sizes": [{"height": s[0], "width": s[1], "count": n}
+                              for s, n in sorted(shape_counts.items())],
         "params": count_parameters(model),
     }
 
@@ -300,16 +301,16 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
     all_files = check_data_pairing(train_low, train_high, min_pairs=2)
     if len(all_files) < 2:
         raise ValueError("训练数据不足: 至少2对")
-    _ = check_data_pairing(test_low, test_high, min_pairs=1)  # 测试集也严格检查
+    test_files = check_data_pairing(test_low, test_high, min_pairs=1)  # 测试集也严格检查
 
     rng = random.Random(seed)
     all_files = list(all_files)
     rng.shuffle(all_files)
     val_count = max(1, int(len(all_files)*0.15))
-    # 消融实验关闭随机裁剪/翻转/旋转，所有变体使用相同的中心裁剪输入
-    train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), image_size, False)
+    # 样本级确定性增强：相同 seed/epoch/index 让所有变体获得完全相同的输入变换
+    train_ds = _FilteredDataset(train_low, train_high, set(all_files[val_count:]), image_size, True, seed)
     # 验证集使用原始分辨率，和测试集评价保持一致
-    val_ds = _FilteredDataset(train_low, train_high, set(all_files[:val_count]), None, False)
+    val_ds = _FilteredDataset(train_low, train_high, set(all_files[:val_count]), None, False, seed)
     train_generator = torch.Generator()
     train_generator.manual_seed(seed + 1)
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True,
@@ -351,8 +352,13 @@ def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, imag
             r["name"], r["psnr"], d, r["ssim"], r["params"], r["flops_estimated"], r["time_ms"]))
     print("=" * 80)
 
-    with open(os.path.join(save_dir, "results.json"), "w") as f:
-        json.dump(all_results, f, indent=2)
+    with open(os.path.join(save_dir, "results.json"), "w", encoding="utf-8") as f:
+        json.dump({"schema_version": 2, "data_root": os.path.abspath(data_root),
+                   "seed": seed, "epochs": epochs, "batch_size": batch_size,
+                   "learning_rate": lr, "image_size": image_size,
+                   "train_files": sorted(train_ds.filenames),
+                   "val_files": sorted(val_ds.filenames), "test_files": list(test_files),
+                   "results": all_results}, f, ensure_ascii=False, indent=2)
     print("结果: {}".format(save_dir))
     return all_results
 

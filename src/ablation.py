@@ -164,7 +164,7 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
     l1 = nn.L1Loss()
     optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=wd)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
-    best_val_psnr = 0.0
+    best_val_psnr = float("-inf")
     best_state = None
     for epoch in range(1, epochs+1):
         model.train()
@@ -275,6 +275,8 @@ def evaluate_model(model, test_low_dir, test_high_dir):
 
 
 def run_ablation(data_root=None, epochs=20, batch_size=8, lr=1e-4, seed=42, image_size=256):
+    if epochs < 1 or batch_size < 1 or lr <= 0:
+        raise ValueError("epochs、batch_size必须为正整数，lr必须大于0")
     data_root = resolve_data_root(data_root, "train")
     print("数据: {}".format(data_root))
     if data_root == "data/synthetic":

@@ -78,8 +78,8 @@ class _FilteredDataset(LowLightDataset):
     def __init__(self, low_dir, high_dir, file_set, image_size, is_train):
         self.low_dir = low_dir
         self.high_dir = high_dir
-        if not isinstance(image_size, int) or image_size < 11:
-            raise ValueError("image_size 必须是 >= 11 的整数")
+        if image_size is not None and (not isinstance(image_size, int) or image_size < 11):
+            raise ValueError("image_size 必须是 None 或 >= 11 的整数")
         self.image_size = image_size
         self.is_train = is_train
         self.filenames = sorted(file_set)

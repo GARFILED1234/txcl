@@ -105,7 +105,7 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
     save_dir = os.path.join("models", model_type, "seed_{}".format(seed))
     os.makedirs(save_dir, exist_ok=True)
 
-    best_val_psnr = 0.0
+    best_val_psnr = float("-inf")
     best_epoch = 0
     best_state_dict = None
     history = {"epoch": [], "train_loss": [], "val_loss": [],

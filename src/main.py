@@ -30,7 +30,7 @@ def find_model_path(model_name, seed=42):
     return None
 
 
-def load_model(model, model_path):
+def load_model(model, model_path, expected_seed, expected_data_root):
     if not model_path or not os.path.exists(model_path):
         raise FileNotFoundError("模型权重不存在: {}".format(model_path))
     ckpt = torch.load(model_path, map_location=device, weights_only=True)
@@ -46,6 +46,11 @@ def load_model(model, model_path):
         raise ValueError("旧权重缺少 model_type 元数据，请重新训练生成新权重: {}".format(model_path))
     if checkpoint_type != expected_type:
         raise ValueError("权重模型类型不匹配: {} != {}".format(checkpoint_type, expected_type))
+    if ckpt.get("seed") != expected_seed:
+        raise ValueError("权重 seed 与当前实验不一致: {} != {}".format(ckpt.get("seed"), expected_seed))
+    training_config = ckpt.get("config")
+    if not isinstance(training_config, dict) or training_config.get("data_root") != os.path.abspath(expected_data_root):
+        raise ValueError("权重缺少训练数据元信息，或训练数据集与当前实验不一致，请重新训练")
     model.load_state_dict(ckpt["model_state_dict"])
     print("  加载: {} (epoch={} PSNR={:.2f})".format(
         model_path, ckpt.get("epoch", "?"), ckpt.get("val_psnr", 0)))
@@ -83,8 +88,8 @@ def run_traditional(test_low, output, fnames):
         print("  {} OK".format(key))
 
 
-def run_dl(model, model_path, name, test_low, output, fnames):
-    model, checkpoint = load_model(model, model_path)
+def run_dl(model, model_path, name, test_low, output, fnames, expected_seed, expected_data_root):
+    model, checkpoint = load_model(model, model_path, expected_seed, expected_data_root)
     model.to(device)
     model.eval()
     out_dir = os.path.join(output, name)
@@ -148,7 +153,7 @@ def main(data_root=None, seed=42):
     path = find_model_path("zerodce", seed)
     model_info = {}
     if path:
-        model_info["zerodce"] = run_dl(ZeroDCE(), path, "zerodce", test_low, output, fnames)
+        model_info["zerodce"] = run_dl(ZeroDCE(), path, "zerodce", test_low, output, fnames, seed, data_root)
         generated_methods.add("zerodce")
     else:
         prepare_output_dir(os.path.join(output, "zerodce"))
@@ -156,7 +161,7 @@ def main(data_root=None, seed=42):
     print("3. 改进Zero-DCE")
     path = find_model_path("improved_zerodce", seed)
     if path:
-        model_info["improved_zerodce"] = run_dl(ImprovedZeroDCE(), path, "improved_zerodce", test_low, output, fnames)
+        model_info["improved_zerodce"] = run_dl(ImprovedZeroDCE(), path, "improved_zerodce", test_low, output, fnames, seed, data_root)
         generated_methods.add("improved_zerodce")
     else:
         prepare_output_dir(os.path.join(output, "improved_zerodce"))

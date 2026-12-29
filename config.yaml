@@ -1,0 +1,22 @@
+# 暗图像增强项目配置文件
+
+# 路径配置
+data_root: data/LOL
+train_low: data/LOL/train/low
+train_high: data/LOL/train/high
+test_low: data/LOL/test/low
+test_high: data/LOL/test/high
+model_save: models
+result_images: results/images
+result_metrics: results/metrics
+
+# 训练配置
+batch_size: 8
+num_epochs: 100
+learning_rate: 0.0001
+weight_decay: 0.0001
+image_size: 256
+num_workers: 2
+
+# Zero-DCE 配置
+curve_iterations: 8

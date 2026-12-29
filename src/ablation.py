@@ -72,15 +72,18 @@ class AblationBase(nn.Module):
 class AblationCBAM(AblationBase):
     def __init__(self, n=8):
         super().__init__(n)
-        self.cbam = CBAM(32)
+        # 与 ImprovedZeroDCE 保持相同的两个注意力插入位置
+        self.cbam1 = CBAM(32)
+        self.cbam2 = CBAM(32)
 
     def forward(self, x):
         f1 = self.relu(self.c1(x))
         f2 = self.relu(self.c2(f1))
         f3 = self.relu(self.c3(f2))
         f4 = self.relu(self.c4(f3))
-        f4 = self.cbam(f4)
+        f4 = self.cbam1(f4)
         f5 = self.relu(self.c5(torch.cat([f3, f4], 1)))
+        f5 = self.cbam2(f5)
         f6 = self.relu(self.c6(torch.cat([f2, f5], 1)))
         return torch.tanh(self.c7(torch.cat([f1, f6], 1)))
 

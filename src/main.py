@@ -13,6 +13,7 @@ from traditional import histogram_equalization, gamma_correction, clahe_enhance
 from models import ZeroDCE, ImprovedZeroDCE, count_parameters
 from metrics import evaluate_folder, print_results
 from common import resolve_data_root, check_data_pairing
+from experiment_utils import sha256_file, build_manifest, save_manifest
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -41,12 +42,14 @@ def load_model(model, model_path):
     if class_name not in model_types:
         raise ValueError("不支持的模型类型: {}".format(class_name))
     expected_type = model_types[class_name]
-    if checkpoint_type is not None and checkpoint_type != expected_type:
+    if checkpoint_type is None:
+        raise ValueError("旧权重缺少 model_type 元数据，请重新训练生成新权重: {}".format(model_path))
+    if checkpoint_type != expected_type:
         raise ValueError("权重模型类型不匹配: {} != {}".format(checkpoint_type, expected_type))
     model.load_state_dict(ckpt["model_state_dict"])
     print("  加载: {} (epoch={} PSNR={:.2f})".format(
         model_path, ckpt.get("epoch", "?"), ckpt.get("val_psnr", 0)))
-    return model
+    return model, ckpt
 
 
 def prepare_output_dir(output_dir):
@@ -81,7 +84,7 @@ def run_traditional(test_low, output, fnames):
 
 
 def run_dl(model, model_path, name, test_low, output, fnames):
-    model = load_model(model, model_path)
+    model, checkpoint = load_model(model, model_path)
     model.to(device)
     model.eval()
     out_dir = os.path.join(output, name)
@@ -116,8 +119,14 @@ def run_dl(model, model_path, name, test_low, output, fnames):
                 np.clip(out_np * 255, 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
             if not cv2.imwrite(os.path.join(out_dir, fname), out_bgr):
                 raise RuntimeError("结果保存失败: {}".format(fname))
-    print("  参数: {:,}  推理: {:.3f}s/张".format(
-        count_parameters(model), total_time / len(fnames)))
+    avg_time = total_time / len(fnames)
+    print("  参数: {:,}  推理: {:.3f}s/张".format(count_parameters(model), avg_time))
+    return {"checkpoint": os.path.abspath(model_path),
+            "checkpoint_sha256": sha256_file(model_path),
+            "model_type": checkpoint["model_type"], "seed": checkpoint.get("seed"),
+            "epoch": checkpoint.get("epoch"), "val_psnr": checkpoint.get("val_psnr"),
+            "val_ssim": checkpoint.get("val_ssim"), "training_config": checkpoint.get("config", {}),
+            "parameters": count_parameters(model), "inference_seconds_per_image": avg_time}
 
 
 def main(data_root=None, seed=42):
@@ -137,8 +146,9 @@ def main(data_root=None, seed=42):
     }
     print("2. Zero-DCE")
     path = find_model_path("zerodce", seed)
+    model_info = {}
     if path:
-        run_dl(ZeroDCE(), path, "zerodce", test_low, output, fnames)
+        model_info["zerodce"] = run_dl(ZeroDCE(), path, "zerodce", test_low, output, fnames)
         generated_methods.add("zerodce")
     else:
         prepare_output_dir(os.path.join(output, "zerodce"))
@@ -146,7 +156,7 @@ def main(data_root=None, seed=42):
     print("3. 改进Zero-DCE")
     path = find_model_path("improved_zerodce", seed)
     if path:
-        run_dl(ImprovedZeroDCE(), path, "improved_zerodce", test_low, output, fnames)
+        model_info["improved_zerodce"] = run_dl(ImprovedZeroDCE(), path, "improved_zerodce", test_low, output, fnames)
         generated_methods.add("improved_zerodce")
     else:
         prepare_output_dir(os.path.join(output, "improved_zerodce"))
@@ -166,19 +176,17 @@ def main(data_root=None, seed=42):
             all_results.append(evaluate_folder(
                 enhanced_dir, test_high, name, expected_files=fnames))
     print_results(all_results)
-    config = {
-        "schema_version": 1,
-        "data_root": os.path.abspath(data_root),
-        "seed": seed,
-        "methods": [r["method"] for r in all_results],
-        "test_count": len(fnames),
-        "test_files": list(fnames),
+    method_labels = {
+        "histogram_eq": "直方图均衡化", "gamma": "Gamma(2.2)",
+        "gamma_1.5": "Gamma(1.5)", "gamma_3.0": "Gamma(3.0)",
+        "clahe": "CLAHE(2.0)", "clahe_4.0": "CLAHE(4.0)",
+        "zerodce": "Zero-DCE", "improved_zerodce": "改进Zero-DCE",
     }
-    os.makedirs("results", exist_ok=True)
-    with open(os.path.join("results", "experiment_config.json"), "w", encoding="utf-8") as f:
-        import json
-        json.dump(config, f, ensure_ascii=False, indent=2)
+    manifest = build_manifest(data_root, test_low, test_high, fnames, seed,
+                              generated_methods, method_labels, model_info, output)
+    save_manifest(manifest)
     print("实验配置: results/experiment_config.json")
+    print("本次运行编号: {}".format(manifest["run_id"]))
     print("完成!")
 
 

@@ -11,6 +11,7 @@ from losses import ssim_loss_fn
 from dataset import _FilteredDataset
 from metrics import calculate_psnr, calculate_ssim
 from common import list_image_files, resolve_data_root, check_data_pairing
+from experiment_utils import hash_pairs
 import cv2
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -155,6 +156,8 @@ def train_model(model_type, data_root, epochs=30, batch_size=8,
         "data_root": os.path.abspath(data_root), "image_size": image_size,
         "seed": seed, "augmentation": "deterministic_per_sample_per_epoch",
         "train_files": sorted(train_files), "val_files": sorted(val_files),
+        "train_pairs_sha256": hash_pairs(train_low, train_high, train_files),
+        "val_pairs_sha256": hash_pairs(train_low, train_high, val_files),
         "loss": "L1(mean) + 0.5*SSIM", "batch_size": batch_size,
         "learning_rate": lr, "epochs": epochs, "val_ratio": val_ratio,
         "weight_decay": 1e-4, "optimizer": "Adam", "scheduler": "CosineAnnealingLR",

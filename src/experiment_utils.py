@@ -23,6 +23,19 @@ def hash_pairs(low_dir, high_dir, filenames):
     return digest.hexdigest()
 
 
+def hash_pairs_from_digests(filenames, pair_digests):
+    """使用已验证的文件哈希，按 hash_pairs 相同规则生成配对摘要。"""
+    digest = hashlib.sha256()
+    for name in sorted(filenames):
+        pair = pair_digests.get(name)
+        if not pair or not pair.get("low_sha256") or not pair.get("high_sha256"):
+            raise RuntimeError("实验 manifest 缺少测试图片哈希: {}".format(name))
+        digest.update(name.encode("utf-8"))
+        digest.update(pair["low_sha256"].encode("ascii"))
+        digest.update(pair["high_sha256"].encode("ascii"))
+    return digest.hexdigest()
+
+
 def build_manifest(data_root, test_low, test_high, test_files, seed,
                    method_dirs, method_labels, model_info, output_root):
     inputs = {}

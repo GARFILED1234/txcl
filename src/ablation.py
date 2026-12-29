@@ -133,7 +133,8 @@ def estimate_flops_full(model, input_size=(1, 3, 256, 256)):
             cout = module.out_channels
             kernel_h, kernel_w = module.kernel_size
             out_h, out_w = output.shape[2], output.shape[3]
-            conv_flops += 2 * cin * cout * kernel_h * kernel_w * out_h * out_w
+            batch = output.shape[0]
+            conv_flops += 2 * batch * cin * cout * kernel_h * kernel_w * out_h * out_w
 
     for module in model.modules():
         if isinstance(module, nn.Conv2d):
@@ -150,16 +151,15 @@ def estimate_flops_full(model, input_size=(1, 3, 256, 256)):
         raise AttributeError("模型缺少曲线迭代次数属性")
     # 曲线增强: out + a * out * (1 - out)，每次约4次逐元素运算
     curve_flops = iterations * 4 * batch * channels * height * width
-    # 注意力、拼接、激活、池化等未逐项展开，单独注明为估算值
-    attention_flops = 0
-    for module in model.modules():
-        if isinstance(module, CBAM):
-            attention_flops += 4 * batch * channels * height * width
-    return (conv_flops + curve_flops + attention_flops) / 1e6
+    # 未完整计入池化、注意力、拼接、激活等算子；该值仅为卷积+曲线运算下界估算
+    return (conv_flops + curve_flops) / 1e6
 
 
 def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, wd):
     set_seed(seed)
+    # 每个变体重置 DataLoader 随机数生成器，保证训练样本顺序可比
+    if getattr(train_loader, "generator", None) is not None:
+        train_loader.generator.manual_seed(seed + 1)
     model = model_cls().to(device)
     l1 = nn.L1Loss()
     optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=wd)
@@ -204,6 +204,8 @@ def train_one(model_cls, key, name, train_loader, val_loader, epochs, lr, seed, 
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
         if epoch % 10 == 0 or epoch == epochs:
             print("  {} E{}/{}  val_psnr={:.2f}".format(key, epoch, epochs, val_psnr))
+    if best_state is None:
+        raise RuntimeError("{} 未获得有效的最佳模型权重".format(key))
     model.load_state_dict(best_state)
     return model
 
@@ -222,19 +224,31 @@ def evaluate_model(model, test_low_dir, test_high_dir):
 
     model.eval()
     psnr_list, ssim_list, times = [], [], []
+    warmup_img = cv2.imread(os.path.join(test_low_dir, common[0]))
+    if warmup_img is None:
+        raise RuntimeError("无法读取预热图片: {}".format(common[0]))
+    warmup_rgb = cv2.cvtColor(warmup_img, cv2.COLOR_BGR2RGB)
+    warmup_tensor = torch.from_numpy(warmup_rgb / 255.0).float().permute(2, 0, 1).unsqueeze(0).to(device)
+    with torch.no_grad():
+        for _ in range(3):
+            _ = model.enhance(warmup_tensor)
+    if device == "cuda":
+        torch.cuda.synchronize()
     with torch.no_grad():
         for fname in common:
             img = cv2.imread(os.path.join(test_low_dir, fname))
             gt = cv2.imread(os.path.join(test_high_dir, fname))
             if img is None or gt is None:
                 raise RuntimeError("无法读取: {}".format(fname))
+            if img.shape != gt.shape:
+                raise ValueError("测试图像尺寸不一致: {}".format(fname))
             img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
             t = torch.from_numpy(img_rgb/255.0).float().permute(2,0,1).unsqueeze(0).to(device)
             if device == "cuda": torch.cuda.synchronize()
-            t0 = time.time()
+            t0 = time.perf_counter()
             out = model.enhance(t)
             if device == "cuda": torch.cuda.synchronize()
-            times.append(time.time()-t0)
+            times.append(time.perf_counter()-t0)
             out_bgr = cv2.cvtColor(
                 np.clip(out.squeeze(0).permute(1,2,0).cpu().numpy()*255,0,255).astype(np.uint8),
                 cv2.COLOR_RGB2BGR)

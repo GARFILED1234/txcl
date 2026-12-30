@@ -108,3 +108,10 @@ python src/train.py --model zerodce --data_root data/LOL --epochs 30
 - LOL 官方测试集在本项目中为 15 对；合成测试集为 20 对。结果目录中图片数量不一致时，不应将其作为同一组实验进行比较。
 - `results/images/comparison.png`、`metrics_bar.png` 和训练曲线是可视化文件；完整实验复现还需要相应的增强输出、`results/experiment_config.json`、`results/runs/` 运行快照及匹配的模型权重。
 - 当前 GitHub 中历史 `results/images/<method>/` 目录曾保存 20 张合成数据输出，而最新可视化图来自 15 对 LOL 测试数据。它们属于不同实验批次，不能混合引用。正式 LOL 实验完成后，应重新生成并统一更新这些方法目录及可视化文件。
+
+
+## GitHub 结果归档目录
+
+- `results/synthetic/images/`：历史合成数据集输出（每种方法 20 张），仅用于流程验证。
+- `results/LOL/images/`：本次 LOL 真实测试集（15 对）对应的对比图、指标柱状图和两条训练曲线。当前训练曲线仅有 1 个 epoch，属于流程验证结果，不是最终训练结果。
+- `results/images/`：本地脚本默认输出目录。运行 `src/main.py` 和 `src/visualize.py` 后会在此目录重新生成当前实验结果；归档到 GitHub 时应按数据集区分，避免把不同批次混在一起。
